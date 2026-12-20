@@ -239,7 +239,7 @@ class MainActivity : Activity() {
         }
 
         core = CoreView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(232), dp(232))
+            layoutParams = LinearLayout.LayoutParams(dp(176), dp(176))
             contentDescription = "Núcleo do JARVIS — toque para falar"
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -250,7 +250,7 @@ class MainActivity : Activity() {
 
         titleText = TextView(this).apply {
             text = "J.A.R.V.I.S."
-            textSize = 31f
+            textSize = 27f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#e8f8ff"))
@@ -321,7 +321,7 @@ class MainActivity : Activity() {
         rootLayout.addView(permissionButton)
 
         rootLayout.addView(TextView(this).apply {
-            text = "assistente pessoal · de plantão pelo senhor"
+            text = "sua IA própria · funciona sozinho, sem depender da Gi"
             textSize = 11.5f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#6fa8c4"))
@@ -332,6 +332,7 @@ class MainActivity : Activity() {
         micLabel = label("MICROFONE").apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(18), 0, dp(6))
+            visibility = View.GONE // v15: fora da tela principal
         }
         rootLayout.addView(micLabel)
         micMeter = MicMeterView(this).apply {
@@ -339,6 +340,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
             )
             contentDescription = "Nível do microfone"
+            visibility = View.GONE // v15: diagnóstico fica em Mais
         }
         rootLayout.addView(micMeter)
         partialText = TextView(this).apply {
@@ -347,6 +349,7 @@ class MainActivity : Activity() {
             setTextColor(accentSoft())
             setPadding(dp(10), dp(6), dp(10), 0)
             minHeight = dp(22)
+            visibility = View.GONE // v15: tela principal limpa
         }
         rootLayout.addView(partialText)
 
@@ -370,39 +373,23 @@ class MainActivity : Activity() {
         val essentialRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        essentialRow1.addView(bigButton("FALAR AGORA") { talkNow() })
-        essentialRow1.addView(bigButton("RESUMO DO DIA") {
+        essentialRow1.addView(bigButton("FALAR") { talkNow() })
+        essentialRow1.addView(bigButton("RESUMO") {
             sendCommand("resumo do dia")
         })
         rootLayout.addView(essentialRow1)
-        val essentialRow2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        essentialRow2.addView(bigButton("TAREFAS") {
-            sendCommand("minhas tarefas")
-        })
-        essentialRow2.addView(bigButton("PEDIR PRA GI") { talkNow() })
-        rootLayout.addView(essentialRow2)
-        val essentialRow3 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        essentialRow3.addView(bigButton("LANTERNA") {
-            sendCommand("lanterna")
-        })
-        essentialRow3.addView(bigButton("NÃO PERTURBE") {
-            sendCommand("ativa o nao perturbe")
-        })
-        rootLayout.addView(essentialRow3)
+        // v15: Tarefas/Pedir pra Gi/Lanterna/Não perturbe foram
+        // para dentro de Mais (atalhos) — frente só com 4 botões.
         agentsLine = TextView(this).apply {
             textSize = 12.5f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#9fe8ff"))
-            setPadding(dp(8), dp(10), dp(8), 0)
+            setPadding(dp(8), dp(12), dp(8), 0)
         }
         rootLayout.addView(agentsLine)
         rootLayout.addView(TextView(this).apply {
-            text = "Pedir pra Gi: toque e fale \"pede pra Gi …\""
-            textSize = 12f
+            text = "É só falar: \"JARVIS, ...\""
+            textSize = 12.5f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#6fa8c4"))
             setPadding(0, dp(8), 0, 0)
@@ -410,7 +397,7 @@ class MainActivity : Activity() {
 
         // O resto recolhido (v10): nada foi removido, só saiu da frente.
         moreToggleButton = Button(this).apply {
-            text = "MAIS OPÇÕES  ▾"
+            text = "MAIS  ▾"
             textSize = 15f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setTextColor(accentSoft())
@@ -423,7 +410,7 @@ class MainActivity : Activity() {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 moreExpanded = !moreExpanded
                 moreBox.visibility = if (moreExpanded) View.VISIBLE else View.GONE
-                text = if (moreExpanded) "MAIS OPÇÕES  ▴" else "MAIS OPÇÕES  ▾"
+                text = if (moreExpanded) "MAIS  ▴" else "MAIS  ▾"
             }
         }.also { quickButtons.add(it) }
         rootLayout.addView(moreToggleButton)
@@ -438,8 +425,33 @@ class MainActivity : Activity() {
         rootLayout.addView(moreBox)
 
 
+        // v15: atalhos que saíram da frente + agentes nomeados.
+        val shortcutBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val shortcutRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        shortcutRow1.addView(bigButton("TAREFAS") { sendCommand("minhas tarefas") })
+        shortcutRow1.addView(bigButton("PEDIR PRA GI") { talkNow() })
+        shortcutBox.addView(shortcutRow1)
+        val shortcutRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        shortcutRow2.addView(bigButton("LANTERNA") { sendCommand("lanterna") })
+        shortcutRow2.addView(bigButton("NÃO PERTURBE") {
+            sendCommand("ativa o nao perturbe")
+        })
+        shortcutBox.addView(shortcutRow2)
+        moreBox.addView(panel("ATALHOS", shortcutBox))
+
+        val namedAgentsText = valueText(14f).apply {
+            text = JarvisState.namedAgents.joinToString("\n") {
+                "● ${it.name} — ativo · ${it.role}"
+            } + "\n\nTodos ativos, trabalhando em paralelo. " +
+                "Pergunte \"quantos agentes\" para ouvir a lista. " +
+                "O JARVIS é a IA própria do Lucas: cérebro, memória e " +
+                "agentes dele, funcionando sozinho no celular. A ponte " +
+                "pra Gi é só uma função opcional."
+        }
+        moreBox.addView(panel("MEUS AGENTES (6 ATIVOS)", namedAgentsText))
+
         telemetryText = valueText(14f).apply { typeface = Typeface.MONOSPACE }
-        moreBox.addView(panel("TELEMETRIA", telemetryText))
+        moreBox.addView(panel("DIAGNÓSTICO", telemetryText))
 
         heardText = valueText()
         moreBox.addView(panel("ÚLTIMO COMANDO", heardText))
@@ -1258,9 +1270,17 @@ class MainActivity : Activity() {
         permissionButton.visibility = if (micOk) View.GONE else View.VISIBLE
         // v13: estado em pt-BR simples, direto do serviço.
         modeText.text = when {
-            !micOk -> "● Microfone sem permissão"
-            !running -> "○ Desligado"
-            else -> "● " + JarvisState.listenStatus
+            !micOk -> "Preciso da permissão do microfone"
+            !running -> "Desligado"
+            mode == "FALANDO" -> "Falando com você"
+            mode == "PENSANDO" -> "Pensando"
+            mode == "ACORDADO" -> "Pode falar, estou ouvindo"
+            mode == "IGNORANDO" -> "Pausado: outro app tocando"
+            mode == "BOTAO" -> "Toque em Falar para conversar"
+            JarvisState.listenStatus == "Reiniciando escuta" ||
+                JarvisState.listenStatus == "Ligando o microfone" ->
+                "Ligando a escuta..."
+            else -> "Ouvindo você — é só chamar JARVIS"
         }
         core.mode = mode
         core.armor = Prefs.armor(this)
@@ -1333,11 +1353,15 @@ class MainActivity : Activity() {
 
         val agents = JarvisState.agentsSnapshot()
         val runningAgents = agents.filter { it.status == "rodando" }
-        agentsLine.text = if (runningAgents.isEmpty())
-            "Agentes: nenhum rodando agora — peça timer, anotação, pedido pra Gi…"
-        else "Agentes rodando: " + runningAgents.joinToString(" · ") { it.name }
+        agentsLine.text = "6 agentes ativos: " + JarvisState.namedAgentsLine() +
+            if (runningAgents.isEmpty()) ""
+            else "\nTrabalhando agora: " +
+                runningAgents.joinToString(" · ") { it.name }
         agentsText.text = buildString {
-            if (agents.isEmpty()) append("nenhuma tarefa ainda\n")
+            append(JarvisState.namedAgents.joinToString("\n") {
+                "● ${it.name} — ativo"
+            } + "\n\n")
+            if (agents.isEmpty()) append("nenhuma tarefa rodando agora\n")
             agents.take(8).forEach { a ->
                 append(
                     when (a.status) {

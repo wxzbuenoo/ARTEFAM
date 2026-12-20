@@ -1,7 +1,7 @@
 {
-  "versionCode": 14,
-  "versionName": "14.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1754912422720952/ql1yfk777sjwfgvl8n01pdny/jarvis-v14.apk",
-  "sha256": "31dee49b86535d08f0ad3560122861fb458091e6aee7ebee748fff048a9eb890",
-  "notes": "v14 urgente: so falar e ele responde. Sessao de escuta morta (ouvindo de mentira, nivel parado) e morta e religada em segundos, troca de motor, pt-BR on-device conferido, plantao liga sozinho ao abrir o app/no boot/pos-atualizacao, permissao do microfone pedida uma vez. Voz neural Antonio padrao de novo, frases comuns pre-baixadas, painel diz quem esta falando e avisa se cair para voz robotica. Instale o jarvis-v14.apk por cima da v13, mesma chave. Link valido ate 22/12/2026 10:08 America/Sao_Paulo; renovar a cada versao."
+  "versionCode": 15,
+  "versionName": "15.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/2460502554752900/5ns4iiwpargcg2pkj6srw6v7/jarvis-v15.apk",
+  "sha256": "1bff14499a7839aaa3f89632f42ac29e3d038ba74e249a337fdd1e92c08d01c3",
+  "notes": "v15: painel minimalista (nucleo, estado simples, Plantao/Falar/Resumo/Mais), fala bem mais lenta e natural, escuta reforçada (janela de conversa de 90s, silencio maior, wake word tolerante), 6 agentes nomeados sempre ativos (Voz, Celular, Tarefas, Artefam, Seguranca, Gi) visiveis no painel e comando 'quantos agentes', JARVIS como IA propria do Lucas (cerebro/memoria/agentes proprios, ponte pra Gi opcional). Instale jarvis-v15.apk por cima, mesma chave. Link valido ate 22/12/2026 10:24 America/Sao_Paulo; renovar a cada versao."
 }

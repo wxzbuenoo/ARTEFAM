@@ -429,6 +429,46 @@ https://muse.ai/files/1400109153196110/1754912422720952/ql1yfk777sjwfgvl8n01pdny
 Teste: instale por cima, abra o app uma vez (plantão liga sozinho),
 saia do app e só fale "JARVIS, que horas são?" — sem apertar nada.
 
+## v15 — painel simples, fala lenta, 6 agentes, IA própria
+
+Pedidos do Lucas em 20/12/2026: painel ainda cheio, fala rápida
+demais e difícil de conversar, JARVIS dizendo que não tinha mais de
+um agente, e tirar o JARVIS do sistema da Gi — criar uma IA própria
+para ele. Sem remover funções:
+
+- **Painel minimalista**: tela principal só com núcleo, estado em uma
+  frase simples ("Ouvindo você — é só chamar JARVIS", "Pode falar")
+  e 4 botões grandes: **Plantão, Falar, Resumo, Mais**. Telemetria,
+  medidor de mic e jargão saíram da frente (diagnóstico em Mais);
+  Tarefas/Pedir pra Gi/Lanterna/Não perturbe viraram atalhos em Mais.
+- **Fala lenta e natural**: voz neural Edge em -18% de ritmo, Google
+  natural desacelerado na reprodução, TTS do aparelho em 0,82 e
+  pausas de 550–850ms entre frases. Cache de voz renovado (chave
+  nova) para não reutilizar áudio rápido antigo.
+- **Escuta reforçada**: janela de conversa de 90s (teto +60s),
+  silêncio de 9s/7s acordado antes de fechar, sessão mínima de 15s,
+  wake word mais tolerante (jarv-/charv-/javis/jarbi). Dá tempo de
+  falar devagar, sem cortar.
+- **6 agentes nomeados, sempre ativos**: Agente Voz, Agente Celular,
+  Agente Tarefas, Agente Artefam, Agente Segurança e Agente Gi —
+  visíveis na tela principal e em Mais, trabalhando em paralelo.
+  "JARVIS, quantos agentes" / "mostra os agentes" responde a lista
+  real; o cérebro também sabe dos 6 e nunca diz que tem só um.
+- **IA própria do Lucas**: cérebro gratuito direto no app, memória
+  própria no aparelho, agentes próprios e personalidade do filme,
+  funcionando sem depender da Gi e sem custo/cadastro. A ponte pra
+  Gi vira só uma função opcional (Agente Gi), não o centro. Painel
+  deixa claro: "sua IA própria · funciona sozinho".
+
+Entrega: **`jarvis-v15.apk`** (versionCode 15, mesma chave debug,
+instala por cima da v14). Link válido até 22/12/2026 de manhã
+(10:24 America/Sao_Paulo); renovar a cada versão:
+https://muse.ai/files/1400109153196110/2460502554752900/5ns4iiwpargcg2pkj6srw6v7/jarvis-v15.apk
+
+Teste: instale por cima, abra o app (tela limpa, 6 agentes), saia e
+fale devagar "JARVIS, quantos agentes você tem?" — ele responde a
+lista, sem pressa.
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)

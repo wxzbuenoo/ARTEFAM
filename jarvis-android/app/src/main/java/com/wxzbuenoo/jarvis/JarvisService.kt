@@ -106,7 +106,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         const val EXTRA_COMMAND = "command"
         private const val CHANNEL_ID = "jarvis_plantao"
         private const val NOTIF_ID = 1
-        private const val AWAKE_WINDOW_MS = 60_000L
+        private const val AWAKE_WINDOW_MS = 90_000L
         private const val MEDIA_CHECK_MS = 700L
         // Espera o som parar de vez antes de voltar a ouvir (troca de
         // anúncio, pausa curta entre vídeos não fazem ele ligar/desligar).
@@ -632,7 +632,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     try {
                         CloudVoice.playBlocking(
                             file,
-                            (12_000L + chunk.length * 130L).coerceAtMost(45_000L)
+                            (16_000L + chunk.length * 180L).coerceAtMost(55_000L),
+                            if (CloudVoice.lastSource.contains("Google")) 0.85f else 1f
                         )
                         spokeAny.set(true)
                     } catch (_: Exception) { break }
@@ -968,11 +969,11 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             // acordado, janela generosa para terminar o comando.
             val awakeNow = System.currentTimeMillis() <= awakeUntil
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 6000L else 3500L)
+                if (awakeNow) 9000L else 4500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 4500L else 2500L)
+                if (awakeNow) 7000L else 3500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                if (awakeNow) 10000L else 5000L)
+                if (awakeNow) 15000L else 7000L)
         }
         beepGuard()
         try {
@@ -1164,7 +1165,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             foregroundAgentId = 0
         }
         awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
-        awakeHardCap = awakeUntil + 20_000L
+        awakeHardCap = awakeUntil + 60_000L
         JarvisState.addLog("Interrompido pelo chamado: focando no novo comando")
         updateMode()
         if (openListen && running && !mediaPaused) {
@@ -1207,7 +1208,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         mediaQuietSince = 0L
         JarvisState.mediaPlaying = false
         awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
-        awakeHardCap = awakeUntil + 20_000L
+        awakeHardCap = awakeUntil + 60_000L
         consecutiveErrors = 0
         engineFailures = 0
         watchdogAttempts = 0
@@ -1496,7 +1497,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // assim o comando falado logo após o nome não se perde.
         if (texts.any { containsWakeWord(it) }) {
             if (now > awakeUntil) {
-                awakeHardCap = now + AWAKE_WINDOW_MS + 20_000L
+                awakeHardCap = now + AWAKE_WINDOW_MS + 60_000L
                 JarvisState.hearing = true
             }
             awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
@@ -1573,7 +1574,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     // Grafias que o reconhecedor costuma devolver para "JARVIS", incluindo
     // qualquer palavra começando com jarv-/charv- (jarviss, jarvys...).
-    private val wakeRegex = Regex("\\b(jarv\\w*|charv\\w*|jervis|jarves)\\b")
+    private val wakeRegex = Regex("\\b(jarv\\w*|charv\\w*|javis\\w*|jarbi\\w*|jervis|jarves)\\b")
 
     private fun containsWakeWord(text: String): Boolean =
         wakeRegex.containsMatchIn(normalize(text))
@@ -1591,7 +1592,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         JarvisState.lastHeard = heard
         JarvisState.addLog("Você: $heard")
         val command = stripWakeWord(heard)
-        if (called) awakeHardCap = now + AWAKE_WINDOW_MS + 20_000L
+        if (called) awakeHardCap = now + AWAKE_WINDOW_MS + 60_000L
         awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         updateMode()
 
@@ -1634,7 +1635,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             return
         }
         val now = System.currentTimeMillis()
-        if (now > awakeUntil) awakeHardCap = now + AWAKE_WINDOW_MS + 20_000L
+        if (now > awakeUntil) awakeHardCap = now + AWAKE_WINDOW_MS + 60_000L
         awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         when {
             command.contains("pare de ouvir") || command.contains("pode descansar") ||
@@ -1701,7 +1702,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 } else {
                     GiBridge.add(this, text)
                     JarvisState.finishAgent(
-                        JarvisState.startAgent("Pedido pra Gi: ${text.take(40)}"),
+                        JarvisState.startAgent("Agente Gi: pedido: ${text.take(40)}"),
                         "concluída"
                     )
                     JarvisState.addLog("Pedido para a Gi guardado: $text")
@@ -1822,6 +1823,21 @@ speak("Seletor aberto, senhor.")
                 speak("Cache do JARVIS limpo, senhor. $freed megabytes liberados.")
             }
             command.contains("diagnostico") -> diagnostico()
+            command.contains("quantos agentes") ||
+                command.contains("mostra os agentes") ||
+                command.contains("mostrar os agentes") ||
+                command.contains("quais agentes") ||
+                command.contains("seus agentes") ||
+                command == "agentes" -> {
+                val runningTasks = JarvisState.agentsSnapshot()
+                    .count { it.status == "rodando" }
+                speak(
+                    JarvisState.namedAgentsSpeech() +
+                        if (runningTasks > 0)
+                            " Agora mesmo, $runningTasks tarefa(s) rodando."
+                        else " Nenhuma tarefa rodando neste instante."
+                )
+            }
             command.contains("comandos") || command == "ajuda" ->
                 speak("Comandos: liga a lanterna, ativa o não perturbe, abre o YouTube, volume, brilho, onde eu estou, ler notificações, briefing, resumo do dia, tarefas, nova tarefa, conclui tarefa, registra Pix, meu investimento, prática de pontuação, pesquisa, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
             command.contains("ativar armadura") || command == "armadura" -> {
@@ -1867,7 +1883,7 @@ speak("Seletor aberto, senhor.")
                 else {
                     Prefs.addNote(this, note)
                     JarvisState.finishAgent(
-                        JarvisState.startAgent("Anotação: ${note.take(40)}"),
+                        JarvisState.startAgent("Agente Tarefas: anotação: ${note.take(40)}"),
                         "concluída"
                     )
                     speak("Anotado, senhor.")
@@ -1910,7 +1926,7 @@ speak("Seletor aberto, senhor.")
                 speak(if (level >= 0) "Bateria em $level%, senhor." else "Não consegui ler a bateria, senhor.")
             }
             command.contains("quem e voce") || command.contains("seu nome") ->
-                speak("JARVIS, seu assistente, senhor.")
+                speak("JARVIS, sua IA própria, senhor. Funciono sozinho aqui no seu celular, com meus agentes.")
             command.contains("status") ->
                 speak("Todos os sistemas online, senhor.")
             command.startsWith("timer") || command.contains("timer de") ||
@@ -2076,8 +2092,9 @@ speak("Seletor aberto, senhor.")
                 "A voz natural fica sempre ativa. Ligando o motor de voz…"
             return
         }
-        tts?.setPitch(0.90f)
-        tts?.setSpeechRate(0.96f)
+        tts?.setPitch(0.88f)
+        // v15: bem mais lento e natural — o Lucas achou rápido demais.
+        tts?.setSpeechRate(0.82f)
         pickJarvisVoice()
     }
 
@@ -2159,7 +2176,7 @@ speak("Seletor aberto, senhor.")
     /** Quebra a resposta em frases para falar com pausas naturais (v9). */
     private fun splitForSpeech(text: String): List<String> {
         val clean = text.trim().replace(Regex("\\s+"), " ")
-        if (clean.length <= 90) return listOf(clean)
+        if (clean.length <= 70) return listOf(clean)
         val sentences = clean.split(Regex("(?<=[.!?…])\\s+"))
             .map { it.trim() }.filter { it.isNotBlank() }
         if (sentences.size <= 1) return listOf(clean)
@@ -2168,7 +2185,7 @@ speak("Seletor aberto, senhor.")
         var current = ""
         for (sentence in sentences) {
             current = if (current.isBlank()) sentence else "$current $sentence"
-            if (current.length >= 60) {
+            if (current.length >= 45) {
                 chunks.add(current)
                 current = ""
             }
@@ -2179,10 +2196,10 @@ speak("Seletor aberto, senhor.")
 
     /** Pausa depois de cada frase: respiro de gente, não de robô (v9). */
     private fun pauseAfter(chunk: String): Long = when {
-        chunk.endsWith("?") -> 380L
-        chunk.endsWith("!") -> 320L
-        chunk.endsWith("…") || chunk.endsWith("...") -> 450L
-        else -> 280L
+        chunk.endsWith("?") -> 750L
+        chunk.endsWith("!") -> 650L
+        chunk.endsWith("…") || chunk.endsWith("...") -> 850L
+        else -> 550L
     }
 
     /**
@@ -2343,7 +2360,7 @@ speak("Seletor aberto, senhor.")
                     pendingAlarmMinute = cal.get(Calendar.MINUTE)
                     pendingAlarmLabel = task.text
                     JarvisState.finishAgent(
-                        JarvisState.startAgent("Proativo: compromisso ${task.text.take(30)}"),
+                        JarvisState.startAgent("Agente Tarefas: compromisso ${task.text.take(30)}"),
                         "concluída"
                     )
                     speak(
@@ -2398,7 +2415,7 @@ speak("Seletor aberto, senhor.")
     /** Resumo do dia estilo Gi: curto, tudo que importa de uma vez. */
     private fun resumoDoDia() {
         val gen = taskGen.get()
-        val agentId = JarvisState.startAgent("Resumo do dia")
+        val agentId = JarvisState.startAgent("Agente Tarefas: resumo do dia")
         foregroundAgentId = agentId
         thinking = true; thinkingSince = System.currentTimeMillis()
         JarvisState.mode = "PENSANDO"
@@ -2653,7 +2670,7 @@ speak("Seletor aberto, senhor.")
 
     private fun briefing() {
         val gen = taskGen.get()
-        val agentId = JarvisState.startAgent("Briefing")
+        val agentId = JarvisState.startAgent("Agente Tarefas: briefing")
         foregroundAgentId = agentId
         thinking = true; thinkingSince = System.currentTimeMillis()
         JarvisState.mode = "PENSANDO"
@@ -2866,7 +2883,7 @@ speak("Seletor aberto, senhor.")
     /** v12: diagnóstico de segurança honesto (não é antivírus). */
     private fun securityScan() {
         val gen = taskGen.get()
-        val agentId = JarvisState.startAgent("Diagnóstico de segurança")
+        val agentId = JarvisState.startAgent("Agente Segurança: diagnóstico")
         foregroundAgentId = agentId
         thinking = true; thinkingSince = System.currentTimeMillis()
         JarvisState.mode = "PENSANDO"
@@ -2894,7 +2911,7 @@ speak("Seletor aberto, senhor.")
 
     private fun clima() {
         val gen = taskGen.get()
-        val agentId = JarvisState.startAgent("Clima")
+        val agentId = JarvisState.startAgent("Agente Voz: clima")
         foregroundAgentId = agentId
         thinking = true; thinkingSince = System.currentTimeMillis()
         JarvisState.mode = "PENSANDO"
@@ -3100,7 +3117,7 @@ speak("Seletor aberto, senhor.")
 
     private fun askBrain(question: String) {
         val gen = taskGen.get()
-        val agentId = JarvisState.startAgent("Cérebro: ${question.take(40)}")
+        val agentId = JarvisState.startAgent("Agente Voz: cérebro próprio: ${question.take(40)}")
         foregroundAgentId = agentId
         thinking = true; thinkingSince = System.currentTimeMillis()
         JarvisState.mode = "PENSANDO"

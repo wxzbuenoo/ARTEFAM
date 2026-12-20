@@ -77,6 +77,26 @@ object JarvisState {
         }
     }
 
+    // ---------- Agentes nomeados, sempre ativos (v15) ----------
+    /** Os agentes próprios do JARVIS: todos ativos por padrão, em
+     *  paralelo. A ponte pra Gi é só o Agente Gi — uma função opcional
+     *  entre outras, não o centro: o JARVIS é a IA própria do Lucas. */
+    data class NamedAgent(val name: String, val role: String)
+    val namedAgents: List<NamedAgent> = listOf(
+        NamedAgent("Agente Voz", "escuta, fala e conversa"),
+        NamedAgent("Agente Celular", "lanterna, apps, volume e o aparelho"),
+        NamedAgent("Agente Tarefas", "tarefas, timers, lembretes e resumo"),
+        NamedAgent("Agente Artefam", "medidas, contas e orçamentos"),
+        NamedAgent("Agente Segurança", "diagnóstico e apps suspeitos"),
+        NamedAgent("Agente Gi", "ponte opcional com a Gi, só quando pedir")
+    )
+    fun namedAgentsLine(): String =
+        namedAgents.joinToString(" · ") { it.name.removePrefix("Agente ") }
+    fun namedAgentsSpeech(): String =
+        "Tenho ${namedAgents.size} agentes ativos, senhor: " +
+            namedAgents.joinToString(", ") { it.name } +
+            ". Todos trabalhando comigo ao mesmo tempo."
+
     // ---------- Agentes / tarefas em paralelo (v13) ----------
     /** Uma tarefa de um "agente" interno: rodando, concluída ou cancelada. */
     data class AgentTask(

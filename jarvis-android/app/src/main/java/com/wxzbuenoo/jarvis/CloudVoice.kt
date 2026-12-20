@@ -99,7 +99,7 @@ object CloudVoice {
     private fun cacheFile(ctx: Context, source: String, voiceId: String, text: String): File {
         val dir = File(ctx.cacheDir, "cloudvoice").apply { mkdirs() }
         val hash = MessageDigest.getInstance("SHA-256")
-            .digest("$source|$voiceId|$text".toByteArray(Charsets.UTF_8))
+            .digest("v15lento|$source|$voiceId|$text".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return File(dir, "$hash.mp3")
     }
@@ -176,13 +176,18 @@ object CloudVoice {
     }
 
     /** Toca o mp3 e espera terminar, com teto (fora da thread principal). */
-    fun playBlocking(file: File, maxMs: Long = 45_000L) {
+    fun playBlocking(file: File, maxMs: Long = 45_000L, speed: Float = 1f) {
         val player = MediaPlayer()
         currentPlayer = player
         try {
             player.setDataSource(file.absolutePath)
             player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC)
             player.prepare()
+            // v15: Google natural desacelerado; Edge já vem lento no SSML.
+            try {
+                if (speed != 1f) player.playbackParams =
+                    player.playbackParams.setSpeed(speed)
+            } catch (_: Exception) { }
             val done = Object()
             currentDone = done
             player.setOnCompletionListener { synchronized(done) { done.notifyAll() } }
@@ -304,7 +309,7 @@ object CloudVoice {
                 "X-Timestamp:$stamp\r\nPath:ssml\r\n\r\n" +
                 "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' " +
                 "xml:lang='pt-BR'><voice name='$voice'>" +
-                "<prosody pitch='-4Hz' rate='-4%' volume='+0%'>$escaped</prosody>" +
+                "<prosody pitch='-6Hz' rate='-18%' volume='+0%'>$escaped</prosody>" +
                 "</voice></speak>"
             sendFrame(out, 1, ssml.toByteArray(Charsets.UTF_8))
 
