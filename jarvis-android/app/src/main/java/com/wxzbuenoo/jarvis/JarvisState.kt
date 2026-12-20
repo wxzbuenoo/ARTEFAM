@@ -17,6 +17,9 @@ object JarvisState {
     @Volatile var lastHeard: String = "—"
     @Volatile var lastReply: String = "—"
     @Volatile var micStatus: String = "ok"
+    @Volatile var brainStatus: String = "online (Kilo :free)"
+    @Volatile var armor: Boolean = false
+    @Volatile var eco: Boolean = false
 
     val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val protocols: MutableList<Protocol> = Collections.synchronizedList(mutableListOf())

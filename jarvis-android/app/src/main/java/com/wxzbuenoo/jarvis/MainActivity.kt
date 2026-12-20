@@ -1,13 +1,16 @@
 package com.wxzbuenoo.jarvis
 
 import android.Manifest
+import android.animation.ObjectAnimator
 import android.app.Activity
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -16,189 +19,331 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 
 /**
- * Painel de controle do JARVIS (HUD): estado do plantão, telemetria,
- * protocolos ativos, botões rápidos e registro das últimas interações.
- * O trabalho de verdade acontece no JarvisService, em segundo plano;
- * a tela lê o estado compartilhado (JarvisState) em polling curto.
+ * Painel de controle do JARVIS (HUD v3): núcleo animado reagindo ao estado,
+ * telemetria, protocolos, memória, anotações, ajustes de voz, tema armadura,
+ * modo econômico e plantão no boot. O trabalho acontece no JarvisService;
+ * a tela lê JarvisState/Prefs em polling curto.
  */
 class MainActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var coreText: TextView
+    private lateinit var core: CoreView
+    private lateinit var titleText: TextView
     private lateinit var modeText: TextView
     private lateinit var telemetryText: TextView
     private lateinit var heardText: TextView
     private lateinit var replyText: TextView
     private lateinit var protocolsText: TextView
+    private lateinit var memoryText: TextView
     private lateinit var logText: TextView
     private lateinit var toggleButton: Button
+    private lateinit var armorSwitch: Switch
+    private lateinit var ecoSwitch: Switch
+    private lateinit var bootSwitch: Switch
+    private lateinit var rootLayout: LinearLayout
+    private val panels = mutableListOf<LinearLayout>()
+    private val labels = mutableListOf<TextView>()
+    private val quickButtons = mutableListOf<Button>()
 
     private val pollRunnable = object : Runnable {
         override fun run() {
             refreshUi()
-            main.postDelayed(this, 700)
+            main.postDelayed(this, 600)
         }
     }
+
+    // Paleta (azul JARVIS / vermelho-dourado armadura)
+    private fun accent() =
+        if (Prefs.armor(this)) Color.parseColor("#ffcf5c") else Color.parseColor("#35c4ff")
+    private fun accentSoft() =
+        if (Prefs.armor(this)) Color.parseColor("#ffd9a0") else Color.parseColor("#9fe8ff")
+    private fun panelColor() =
+        if (Prefs.armor(this)) Color.parseColor("#220b04") else Color.parseColor("#04182b")
+    private fun panelStroke() =
+        if (Prefs.armor(this)) Color.parseColor("#7e3a14") else Color.parseColor("#14557e")
+    private fun bgColor() =
+        if (Prefs.eco(this)) Color.BLACK
+        else if (Prefs.armor(this)) Color.parseColor("#120402")
+        else Color.parseColor("#020812")
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun panelBackground(): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = dp(14).toFloat()
-        setColor(Color.parseColor("#04182b"))
-        setStroke(2, Color.parseColor("#14557e"))
+        cornerRadius = dp(16).toFloat()
+        setColor(panelColor())
+        setStroke(2, panelStroke())
     }
 
     private fun label(text: String): TextView = TextView(this).apply {
         this.text = text
         textSize = 11f
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        setTextColor(Color.parseColor("#35c4ff"))
+        setTextColor(accent())
         letterSpacing = 0.18f
-    }
+    }.also { labels.add(it) }
 
     private fun valueText(size: Float = 15f): TextView = TextView(this).apply {
         textSize = size
-        setTextColor(Color.parseColor("#c9f4ff"))
-        setPadding(0, dp(4), 0, 0)
+        setTextColor(Color.parseColor("#e8f8ff"))
+        setPadding(0, dp(5), 0, 0)
+        setLineSpacing(0f, 1.15f)
     }
 
     private fun panel(title: String, content: View): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = panelBackground()
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(dp(16), dp(13), dp(16), dp(13))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
             addView(label(title))
             addView(content)
+        }.also { panels.add(it) }
+
+    private fun buttonBackground(): RippleDrawable {
+        val base = GradientDrawable().apply {
+            cornerRadius = dp(13).toFloat()
+            setColor(panelColor())
+            setStroke(2, accent())
         }
+        return RippleDrawable(ColorStateList.valueOf(accent()), base, null)
+    }
 
     private fun quickButton(text: String, command: String): Button = Button(this).apply {
         this.text = text
-        textSize = 14f
+        textSize = 13.5f
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        setTextColor(Color.parseColor("#9fe8ff"))
-        background = GradientDrawable().apply {
-            cornerRadius = dp(12).toFloat()
-            setColor(Color.parseColor("#06283d"))
-            setStroke(2, Color.parseColor("#35c4ff"))
+        setTextColor(accentSoft())
+        background = buttonBackground()
+        stateListAnimator = null
+        layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f).apply {
+            marginStart = dp(4); marginEnd = dp(4); topMargin = dp(9)
         }
-        layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f).apply {
-            marginStart = dp(4); marginEnd = dp(4); topMargin = dp(8)
+        setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            sendCommand(command)
         }
-        setOnClickListener { sendCommand(command) }
-    }
+    }.also { quickButtons.add(it) }
+
+    private fun toggleRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit): Switch =
+        Switch(this).apply {
+            this.text = text
+            textSize = 15f
+            setTextColor(Color.parseColor("#e8f8ff"))
+            isChecked = checked
+            setPadding(0, dp(7), 0, dp(7))
+            setOnCheckedChangeListener { view, value ->
+                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                onChange(value)
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        JarvisState.armor = Prefs.armor(this)
+        JarvisState.eco = Prefs.eco(this)
 
-        val root = LinearLayout(this).apply {
+        rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.parseColor("#020812"))
-            setPadding(dp(20), dp(36), dp(20), dp(32))
+            setBackgroundColor(bgColor())
+            setPadding(dp(20), dp(34), dp(20), dp(34))
         }
 
-        coreText = TextView(this).apply {
-            text = "◉"
-            textSize = 64f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#9fe8ff"))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#06283d"))
-                setStroke(4, Color.parseColor("#35c4ff"))
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(150), dp(150))
+        core = CoreView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(190), dp(190))
+            contentDescription = "Núcleo do JARVIS"
         }
-        root.addView(coreText)
+        rootLayout.addView(core)
 
-        root.addView(TextView(this).apply {
+        titleText = TextView(this).apply {
             text = "J.A.R.V.I.S."
-            textSize = 30f
+            textSize = 31f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#c9f4ff"))
+            setTextColor(Color.parseColor("#e8f8ff"))
             letterSpacing = 0.12f
-            setPadding(0, dp(16), 0, 0)
-        })
+            setPadding(0, dp(14), 0, 0)
+        }
+        rootLayout.addView(titleText)
 
         modeText = TextView(this).apply {
-            textSize = 14f
+            textSize = 13.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#35c4ff"))
-            letterSpacing = 0.2f
-            setPadding(0, dp(4), 0, dp(4))
+            setTextColor(accent())
+            letterSpacing = 0.16f
+            setPadding(dp(8), dp(5), dp(8), dp(4))
         }
-        root.addView(modeText)
+        rootLayout.addView(modeText)
 
-        telemetryText = valueText(14f).apply {
-            typeface = Typeface.MONOSPACE
-        }
-        root.addView(panel("TELEMETRIA", telemetryText))
+        telemetryText = valueText(14f).apply { typeface = Typeface.MONOSPACE }
+        rootLayout.addView(panel("TELEMETRIA", telemetryText))
 
         heardText = valueText()
-        root.addView(panel("ÚLTIMO COMANDO", heardText))
+        rootLayout.addView(panel("ÚLTIMO COMANDO", heardText))
 
         replyText = valueText()
-        root.addView(panel("ÚLTIMA RESPOSTA", replyText))
+        rootLayout.addView(panel("ÚLTIMA RESPOSTA", replyText))
 
         protocolsText = valueText(14f).apply { typeface = Typeface.MONOSPACE }
-        root.addView(panel("PROTOCOLOS ATIVOS", protocolsText))
+        rootLayout.addView(panel("PROTOCOLOS ATIVOS", protocolsText))
 
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row1.addView(quickButton("BRIEFING", "briefing"))
         row1.addView(quickButton("DIAGNÓSTICO", "diagnostico"))
-        root.addView(row1)
+        rootLayout.addView(row1)
 
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row2.addView(quickButton("TIMER 5 MIN", "timer de 5 minutos"))
         row2.addView(quickButton("COMANDOS", "comandos"))
-        root.addView(row2)
+        rootLayout.addView(row2)
+
+        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row3.addView(quickButton("CLIMA", "clima"))
+        row3.addView(quickButton("WHATSAPP ARTEFAM", "whatsapp da artefam"))
+        rootLayout.addView(row3)
 
         toggleButton = Button(this).apply {
             textSize = 17f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setTextColor(Color.parseColor("#02131f"))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(28).toFloat()
-                setColor(Color.parseColor("#35c4ff"))
-            }
+            stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(58)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(60)
             ).apply { topMargin = dp(20) }
-            setOnClickListener { onToggleClicked() }
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                onToggleClicked()
+            }
         }
-        root.addView(toggleButton)
+        rootLayout.addView(toggleButton)
+        refreshToggleBackground()
+
+        memoryText = valueText(14f)
+        rootLayout.addView(panel("MEMÓRIA E ANOTAÇÕES", memoryText))
+
+        // Ajustes de voz
+        val voiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        voiceBox.addView(valueText(13f).apply { text = "Velocidade da voz" })
+        val rateBar = SeekBar(this).apply {
+            max = 100
+            progress = ((Prefs.voiceRate(this@MainActivity) - 0.6f) / 1.0f * 100).toInt()
+        }
+        voiceBox.addView(rateBar)
+        voiceBox.addView(valueText(13f).apply { text = "Tom da voz (grave ↔ agudo)" })
+        val pitchBar = SeekBar(this).apply {
+            max = 100
+            progress = ((Prefs.voicePitch(this@MainActivity) - 0.5f) / 1.0f * 100).toInt()
+        }
+        voiceBox.addView(pitchBar)
+        val voiceListener = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                Prefs.setVoice(
+                    this@MainActivity,
+                    0.6f + rateBar.progress / 100f,
+                    0.5f + pitchBar.progress / 100f
+                )
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {
+                sendCommand("status")
+            }
+        }
+        rateBar.setOnSeekBarChangeListener(voiceListener)
+        pitchBar.setOnSeekBarChangeListener(voiceListener)
+        rootLayout.addView(panel("AJUSTES DE VOZ", voiceBox))
+
+        // Modos
+        val modesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        armorSwitch = toggleRow("Tema armadura", Prefs.armor(this)) { value ->
+            Prefs.setArmor(this, value); JarvisState.armor = value; applyTheme()
+        }
+        ecoSwitch = toggleRow("Modo econômico (tela escura)", Prefs.eco(this)) { value ->
+            Prefs.setEco(this, value); JarvisState.eco = value; applyTheme()
+        }
+        bootSwitch = toggleRow(
+            "Religar plantão ao ligar o celular", Prefs.bootStart(this)
+        ) { value -> Prefs.setBootStart(this, value) }
+        modesBox.addView(armorSwitch)
+        modesBox.addView(ecoSwitch)
+        modesBox.addView(bootSwitch)
+        rootLayout.addView(panel("MODOS", modesBox))
 
         logText = valueText(12.5f).apply {
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#7fb8d8"))
+            setTextColor(Color.parseColor("#8fc3de"))
         }
-        root.addView(panel("REGISTRO", logText))
+        rootLayout.addView(panel("REGISTRO", logText))
 
-        root.addView(Button(this).apply {
+        rootLayout.addView(Button(this).apply {
             text = "Liberar bateria sem restrição"
             textSize = 14f
-            setTextColor(Color.parseColor("#9fe8ff"))
+            setTextColor(accentSoft())
             setBackgroundColor(Color.TRANSPARENT)
+            stateListAnimator = null
             setOnClickListener { openBatterySettings() }
         })
 
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#020812"))
-            addView(root)
+        rootLayout.addView(TextView(this).apply {
+            text = "JARVIS v3.0 — de plantão pelo senhor"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#4d7d99"))
+            setPadding(0, dp(10), 0, 0)
         })
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(bgColor())
+            isFillViewport = true
+            addView(rootLayout)
+        }
+
+        // Splash rápida de inicialização
+        val splash = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#020812"))
+            addView(TextView(this@MainActivity).apply {
+                text = "J.A.R.V.I.S.\n\ninicializando sistemas…"
+                textSize = 22f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#9fe8ff"))
+                letterSpacing = 0.14f
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ).apply { gravity = Gravity.CENTER }
+                setPadding(0, dp(260), 0, 0)
+            })
+        }
+        val frame = FrameLayout(this).apply {
+            addView(scroll)
+            addView(splash)
+        }
+        setContentView(frame)
+        ObjectAnimator.ofFloat(splash, View.ALPHA, 1f, 0f).apply {
+            duration = 650
+            startDelay = 750
+            interpolator = DecelerateInterpolator()
+            start()
+        }
+        main.postDelayed({ frame.removeView(splash) }, 1500)
+
         requestPermissionsIfNeeded()
     }
 
@@ -213,6 +358,29 @@ class MainActivity : Activity() {
         main.removeCallbacks(pollRunnable)
     }
 
+    private fun refreshToggleBackground() {
+        val base = GradientDrawable().apply {
+            cornerRadius = dp(30).toFloat()
+            setColor(accent())
+        }
+        toggleButton.background =
+            RippleDrawable(ColorStateList.valueOf(Color.WHITE), base, null)
+    }
+
+    private fun applyTheme() {
+        rootLayout.setBackgroundColor(bgColor())
+        (rootLayout.parent as? View)?.setBackgroundColor(bgColor())
+        panels.forEach { it.background = panelBackground() }
+        labels.forEach { it.setTextColor(accent()) }
+        quickButtons.forEach {
+            it.background = buttonBackground()
+            it.setTextColor(accentSoft())
+        }
+        modeText.setTextColor(accent())
+        refreshToggleBackground()
+        refreshUi()
+    }
+
     private fun refreshUi() {
         val running = JarvisService.running
         val mode = if (running) JarvisState.mode else "DESLIGADO"
@@ -223,17 +391,25 @@ class MainActivity : Activity() {
             "PENSANDO" -> "● PENSANDO"
             else -> "○ DESLIGADO"
         }
-        coreText.setTextColor(
-            Color.parseColor(if (running) "#9fe8ff" else "#2c5a78")
-        )
+        core.mode = mode
+        core.armor = Prefs.armor(this)
+        core.eco = Prefs.eco(this)
+        core.invalidate()
         toggleButton.text = if (running) "DESLIGAR PLANTÃO" else "LIGAR PLANTÃO"
+
+        if (armorSwitch.isChecked != Prefs.armor(this)) {
+            armorSwitch.isChecked = Prefs.armor(this); applyTheme(); return
+        }
+        if (ecoSwitch.isChecked != Prefs.eco(this)) {
+            ecoSwitch.isChecked = Prefs.eco(this); applyTheme(); return
+        }
 
         val level = batteryLevel()
         telemetryText.text = buildString {
             append("ESTADO   $mode\n")
             append("BATERIA  ${if (level >= 0) "$level%" else "—"}\n")
             append("MIC      ${JarvisState.micStatus}\n")
-            append("CÉREBRO  online (Kilo :free)")
+            append("CÉREBRO  ${JarvisState.brainStatus}")
         }
         heardText.text = JarvisState.lastHeard
         replyText.text = JarvisState.lastReply
@@ -247,6 +423,15 @@ class MainActivity : Activity() {
                 val left = maxOf(0L, (p.endsAt - now) / 1000)
                 "${p.label} — ${left / 60}:${"%02d".format(left % 60)}"
             }
+        }
+
+        val facts = Prefs.facts(this)
+        val notes = Prefs.notes(this)
+        memoryText.text = buildString {
+            append("Fatos guardados: ${facts.size}\n")
+            if (facts.isNotEmpty()) append(facts.takeLast(4).joinToString("\n") { "• $it" } + "\n")
+            append("Anotações: ${notes.size}")
+            if (notes.isNotEmpty()) append("\n" + notes.takeLast(4).joinToString("\n") { "• $it" })
         }
 
         val entries = synchronized(JarvisState.log) { JarvisState.log.toList() }

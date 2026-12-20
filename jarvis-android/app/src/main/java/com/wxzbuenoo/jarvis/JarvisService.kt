@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
@@ -87,6 +88,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                Prefs.setWasRunning(this, false)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -105,6 +107,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     private fun startPlantao(announce: Boolean) {
         running = true
+        Prefs.setWasRunning(this, true)
+        JarvisState.armor = Prefs.armor(this)
+        JarvisState.eco = Prefs.eco(this)
         permissionErrorSpoken = false
         startInForeground()
         acquireWakeLock()
@@ -181,12 +186,20 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             Intent(this, JarvisService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val briefingIntent = PendingIntent.getService(
+            this, 2,
+            Intent(this, JarvisService::class.java)
+                .setAction(ACTION_COMMAND)
+                .putExtra(EXTRA_COMMAND, "briefing"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val notification: Notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("JARVIS de plantão")
             .setContentText("Chame \"JARVIS\" para falar comigo, senhor.")
             .setOngoing(true)
             .setContentIntent(openIntent)
+            .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Briefing", briefingIntent).build())
             .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Desligar", stopIntent).build())
             .build()
 
@@ -212,7 +225,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             val result = tts?.setLanguage(Locale("pt", "BR"))
             ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
                 result != TextToSpeech.LANG_NOT_SUPPORTED
-            tts?.setPitch(0.85f)
+            tts?.setPitch(Prefs.voicePitch(this))
+            tts?.setSpeechRate(Prefs.voiceRate(this))
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) {}
                 override fun onDone(id: String?) { onSpeechFinished() }
@@ -232,6 +246,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.addLog("JARVIS: $text")
             stopListening()
             if (ttsReady) {
+                tts?.setPitch(Prefs.voicePitch(this))
+                tts?.setSpeechRate(Prefs.voiceRate(this))
                 val params = Bundle().apply {
                     putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
                 }
@@ -454,7 +470,71 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             command.contains("briefing") -> briefing()
             command.contains("diagnostico") -> diagnostico()
             command.contains("comandos") || command == "ajuda" ->
-                speak("Comandos: briefing, diagnóstico, timer, lembrete, clima, bateria, horas e perguntas livres, senhor.")
+                speak("Comandos: briefing, diagnóstico, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
+            command.contains("ativar armadura") || command == "armadura" -> {
+                Prefs.setArmor(this, true); JarvisState.armor = true
+                speak("Armadura ativada, senhor.")
+            }
+            command.contains("desativar armadura") || command.contains("tirar armadura") -> {
+                Prefs.setArmor(this, false); JarvisState.armor = false
+                speak("Armadura desativada, senhor.")
+            }
+            command.contains("modo economico") || command == "economico" -> {
+                Prefs.setEco(this, true); JarvisState.eco = true
+                speak("Modo econômico, senhor.")
+            }
+            command.contains("tela normal") || command.contains("sair do economico") -> {
+                Prefs.setEco(this, false); JarvisState.eco = false
+                speak("Tela normal, senhor.")
+            }
+            command.startsWith("lembra que ") || command.startsWith("lembre que ") -> {
+                val fact = command.removePrefix("lembra que ").removePrefix("lembre que ").trim()
+                if (fact.isBlank()) speak("Lembrar o quê, senhor?")
+                else { Prefs.addFact(this, fact); speak("Guardado, senhor.") }
+            }
+            command.contains("o que voce lembra") || command.contains("o que vc lembra") ||
+                command == "memoria" -> {
+                val facts = Prefs.facts(this)
+                speak(
+                    if (facts.isEmpty()) "Nada guardado ainda, senhor."
+                    else "Lembro de: " + facts.takeLast(5).joinToString("; ") + ", senhor."
+                )
+            }
+            command.startsWith("esquece ") || command.startsWith("esqueca ") -> {
+                val term = command.removePrefix("esquece ").removePrefix("esqueca ")
+                    .removePrefix("que ").trim()
+                val removed = if (term.isBlank()) 0 else Prefs.forgetFacts(this, term)
+                speak(if (removed > 0) "Esquecido, senhor." else "Não achei isso na memória, senhor.")
+            }
+            command.startsWith("anota que ") || command.startsWith("anote que ") ||
+                command.startsWith("anota ") -> {
+                val note = command.removePrefix("anota que ").removePrefix("anote que ")
+                    .removePrefix("anota ").trim()
+                if (note.isBlank()) speak("Anotar o quê, senhor?")
+                else { Prefs.addNote(this, note); speak("Anotado, senhor.") }
+            }
+            command.contains("minhas anotacoes") || command == "anotacoes" -> {
+                val notes = Prefs.notes(this)
+                speak(
+                    if (notes.isEmpty()) "Nenhuma anotação, senhor."
+                    else "Anotações: " + notes.takeLast(5).joinToString("; ") + ", senhor."
+                )
+            }
+            command.contains("apaga as anotacoes") || command.contains("limpa as anotacoes") -> {
+                Prefs.clearNotes(this); speak("Anotações apagadas, senhor.")
+            }
+            command.contains("whatsapp da artefam") || command.contains("abrir whatsapp") ||
+                command.contains("orcamento no whatsapp") -> openArtefamWhatsApp()
+            command.contains("artefam") && parseNumbers(command).size >= 2 -> artefamMath(command)
+            command.contains("joga o dado") || command == "dado" ->
+                speak("Deu ${(1..6).random()}, senhor.")
+            command.contains("joga a moeda") || command == "moeda" ->
+                speak(if ((0..1).random() == 0) "Cara, senhor." else "Coroa, senhor.")
+            command.contains("sorteia") || command.contains("numero aleatorio") -> {
+                val max = parseNumbers(command).firstOrNull()?.toInt()?.coerceIn(2, 100000) ?: 100
+                speak("Sorteado: ${(1..max).random()}, senhor.")
+            }
+            tryLocalMath(command) -> Unit // conta/conversão resolvida localmente
             command.contains("clima") || command.contains("tempo la fora") -> clima()
             command.contains("cancela") && command.contains("timer") -> cancelTimers()
             command.contains("que horas") || command == "horas" -> {
@@ -617,15 +697,109 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         speak("Timers cancelados, senhor.")
     }
 
+    // ---------- Artefam / contas locais ----------
+
+    private fun parseNumbers(command: String): List<Double> =
+        Regex("\\d+(?:[.,]\\d+)?").findAll(command)
+            .mapNotNull { it.value.replace(',', '.').toDoubleOrNull() }
+            .toList()
+
+    private fun fmt(value: Double): String =
+        if (value == value.toLong().toDouble()) value.toLong().toString()
+        else String.format(Locale("pt", "BR"), "%.2f", value)
+
+    /** Área e preço de marcenaria: "artefam 2 por 3 a 500 o metro" etc. */
+    private fun artefamMath(command: String) {
+        val nums = parseNumbers(command)
+        if (nums.size < 2) {
+            speak("Me passe as medidas, senhor.")
+            return
+        }
+        // Medidas em cm viram metros quando são grandes (> 20).
+        fun meters(v: Double) = if (v > 20) v / 100.0 else v
+        val area = meters(nums[0]) * meters(nums[1])
+        val pricePerM2 = nums.getOrNull(2)
+        if (pricePerM2 != null && pricePerM2 > 0) {
+            val total = area * pricePerM2
+            speak(
+                "Área de ${fmt(area)} metros quadrados. " +
+                    "A ${fmt(pricePerM2)} reais o metro, sai ${fmt(total)} reais, senhor."
+            )
+        } else {
+            speak("Área de ${fmt(area)} metros quadrados, senhor.")
+        }
+    }
+
+    private fun openArtefamWhatsApp() {
+        try {
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://wa.me/5511961829897")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            speak("WhatsApp da Artefam aberto, senhor.")
+        } catch (_: Exception) {
+            speak("Não consegui abrir o WhatsApp, senhor.")
+        }
+    }
+
+    /** Contas e conversões simples, sem internet. True se resolveu. */
+    private fun tryLocalMath(command: String): Boolean {
+        val nums = parseNumbers(command)
+        // Conversões
+        if (nums.size == 1) {
+            val v = nums[0]
+            val result: String? = when {
+                command.contains("cm em metro") || command.contains("centimetros em metros") ->
+                    "${fmt(v)} centímetros são ${fmt(v / 100)} metros, senhor."
+                command.contains("metros em cm") || command.contains("metro em centimetro") ->
+                    "${fmt(v)} metros são ${fmt(v * 100)} centímetros, senhor."
+                command.contains("mm em cm") || command.contains("milimetros em centimetros") ->
+                    "${fmt(v)} milímetros são ${fmt(v / 10)} centímetros, senhor."
+                command.contains("polegadas em cm") || command.contains("polegada em cm") ->
+                    "${fmt(v)} polegadas são ${fmt(v * 2.54)} centímetros, senhor."
+                command.contains("km em milhas") ->
+                    "${fmt(v)} quilômetros são ${fmt(v * 0.621)} milhas, senhor."
+                command.contains("por cento de") -> null
+                else -> null
+            }
+            if (result != null) { speak(result); return true }
+        }
+        // Porcentagem: "10 por cento de 200"
+        if (nums.size == 2 && command.contains("por cento de")) {
+            speak("${fmt(nums[0])}% de ${fmt(nums[1])} é ${fmt(nums[0] / 100 * nums[1])}, senhor.")
+            return true
+        }
+        // Aritmética: "quanto e 12 vezes 8", "12 mais 8", "100 dividido por 4"
+        if (nums.size == 2) {
+            val (a, b) = nums[0] to nums[1]
+            val result: Double? = when {
+                command.contains(" vezes ") || command.contains(" multiplicado ") -> a * b
+                command.contains(" dividido ") || command.contains(" dividido por ") ->
+                    if (b != 0.0) a / b else null
+                command.contains(" mais ") -> a + b
+                command.contains(" menos ") -> a - b
+                else -> null
+            }
+            if (result != null) {
+                speak("${fmt(result)}, senhor.")
+                return true
+            }
+        }
+        return false
+    }
+
     private fun askBrain(question: String) {
         thinking = true
         JarvisState.mode = "PENSANDO"
         stopListening()
         thread(name = "jarvis-brain") {
-            val answer = Brain.ask(question)
+            val answer = Brain.ask(question, Prefs.facts(this))
             if (answer != null) {
+                JarvisState.brainStatus = "online (Kilo :free)"
                 speak(answer)
             } else {
+                JarvisState.brainStatus = "ocupado agora"
                 speak("Cérebro ocupado agora, senhor. Pergunte de novo.")
             }
         }

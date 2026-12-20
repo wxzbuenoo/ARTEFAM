@@ -32,9 +32,9 @@ object Brain {
     private val history = mutableListOf<Pair<String, String>>()
 
     /** Chamada bloqueante: chamar fora da thread principal. */
-    fun ask(question: String): String? {
+    fun ask(question: String, facts: List<String> = emptyList()): String? {
         for (model in MODELS) {
-            val answer = tryModel(model, question)
+            val answer = tryModel(model, question, facts)
             if (!answer.isNullOrBlank()) {
                 history.add("user" to question)
                 history.add("assistant" to answer)
@@ -45,11 +45,14 @@ object Brain {
         return null
     }
 
-    private fun tryModel(model: String, question: String): String? {
+    private fun tryModel(model: String, question: String, facts: List<String>): String? {
         var conn: HttpURLConnection? = null
         return try {
+            val system = if (facts.isEmpty()) SYSTEM_PROMPT else
+                SYSTEM_PROMPT + " Fatos que o senhor pediu para lembrar: " +
+                    facts.joinToString("; ") + "."
             val messages = JSONArray()
-            messages.put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+            messages.put(JSONObject().put("role", "system").put("content", system))
             for ((role, content) in history) {
                 messages.put(JSONObject().put("role", role).put("content", content))
             }

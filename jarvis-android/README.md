@@ -35,6 +35,27 @@ aplicativo fechado e a tela desligada.
   stream fica mudo e é restaurado ao desligar (a voz do JARVIS sai no
   stream de música e continua audível). Reinícios têm backoff e a fala
   usa fila, sem cortar respostas no meio.
+- **Visual impecável (v3)**: ícone adaptativo do núcleo, splash de
+  inicialização, núcleo animado reagindo ao estado (sentinela pulsando,
+  acordado brilhando, falando com onda de voz, pensando girando), HUD
+  organizado com feedback nos botões, **tema armadura** vermelho/dourado
+  ("ativar armadura" ou interruptor no painel) e **modo econômico**
+  visual (tela preta, brilho reduzido).
+- **Memória permanente (v3)**: "lembra que...", "o que você lembra?",
+  "esquece..." e anotações ("anota que...", "minhas anotações"), salvos
+  no aparelho e usados pelo cérebro nas respostas.
+- **Ajustes de voz (v3)**: velocidade e tom por controles no painel,
+  salvos no aparelho.
+- **Modo Artefam (v3)**: contas de marcenaria por voz (área em m² e
+  preço por m²) e "WhatsApp da Artefam" abre a conversa de orçamentos
+  (11) 96182-9897, sem enviar nada sozinho.
+- **Contas locais (v3)**: aritmética, porcentagem, conversões
+  (cm/m/mm/polegadas), dado, moeda e sorteio, sem internet.
+- **Plantão no boot (v3)**: opção no painel para religar o plantão ao
+  ligar o celular, só se estava ligado antes. Alguns aparelhos podem
+  recusar o microfone logo no boot; nesse caso é ligar pelo painel.
+- **Notificação com ações (v3)**: botões **Briefing** e **Desligar**
+  direto na notificação fixa.
 - **Cérebro**: perguntas gerais vão para a mesma rota gratuita da página
   (Kilo Gateway, modelos `:free`, sem chave nem cadastro), com fila de
   modelos de reserva e respostas de 1–2 frases. Se o serviço estiver no
@@ -94,9 +115,10 @@ gradle assembleDebug   # ou ./gradlew assembleDebug, se tiver o wrapper
   (botão no app) ajuda muito, mas não é garantia absoluta.
 - **Microfone em segundo plano**: o Android 14+ exige a permissão especial
   de foreground service de microfone (já declarada no app) e mostra um
-  indicador de microfone em uso. O serviço precisa ser ligado com o app
-  aberto na tela — ele não pode se ligar sozinho depois de reiniciar o
-  celular; é só abrir o app e tocar em **Ligar plantão** de novo.
+  indicador de microfone em uso. Na v3 ele tenta religar o plantão ao
+  ligar o celular (se estava ligado e a opção estiver ativa), mas alguns
+  aparelhos recusam o microfone logo no boot; nesse caso é abrir o app e
+  tocar em **Ligar plantão**.
 - **Reconhecimento de voz**: usa o reconhecedor do Android (Google).
   Em ambiente barulhento ou com o celular no bolso, ele pode não ouvir o
   chamado. Alguns aparelhos exigem internet para reconhecer fala.
@@ -114,17 +136,18 @@ jarvis-android/
 ├── app/src/main/
 │   ├── AndroidManifest.xml        permissões + serviço de microfone
 │   └── java/com/wxzbuenoo/jarvis/
-│       ├── MainActivity.kt        tela: núcleo, botão de plantão, permissões
+│       ├── MainActivity.kt        painel HUD, ajustes, temas
+│       ├── CoreView.kt            núcleo animado (Canvas)
 │       ├── JarvisService.kt       plantão: escuta, sentinela, fala, comandos
+│       ├── JarvisState.kt         estado compartilhado serviço ↔ painel
+│       ├── Prefs.kt               memória, anotações e ajustes salvos
+│       ├── BootReceiver.kt        religa o plantão ao ligar o celular
 │       └── Brain.kt               cérebro gratuito (Kilo Gateway :free)
 └── .github/workflows/build-apk.yml
 ```
 
 ## Próximos passos (ideias)
 
-- Memória permanente ("lembra que...") salva no aparelho.
-- Modo Artefam: contas de corte e orçamento por voz.
-- Briefing de bom dia com clima de Várzea Paulista.
-- Acordar sozinho ao ligar o celular (limitado pelas regras do Android
-  para microfone em segundo plano).
-- Ícone e visual HUD mais perto do filme.
+- Visão: mostrar uma foto e ele analisar.
+- Despertador com briefing falado ao acordar.
+- Contas de corte completas da Artefam por voz.
