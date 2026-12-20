@@ -125,6 +125,27 @@ aplicativo fechado e a tela desligada.
   Android não tem API pública para um app comum conectar/desconectar
   fone A2DP direto, então a confirmação é na tela do sistema. Permissão
   `BLUETOOTH_CONNECT` pedida ao tocar em **Abrir Bluetooth**.
+- **Conexão com a Gi (v7) — etapa 1 da super IA**: o JARVIS vira a boca e
+  o ouvido no celular e repassa para a Gi (que roda na nuvem, com as
+  contas e ferramentas do Lucas) os pedidos que exigem isso. Por voz:
+  **"JARVIS, pede pra Gi ..."** guarda o pedido numa fila local
+  (pendente/enviado/respondido, visível no painel **CONEXÃO COM A GI**);
+  **"envia pra Gi"** abre a tela de compartilhar do Android com o pedido
+  pronto — o Lucas escolhe o aplicativo da Gi e confirma, é ele quem
+  envia; colando a resposta dela no painel, o JARVIS fala a resposta.
+  **"Resposta da Gi"** e **"pedidos pra Gi"** consultam a fila por voz.
+  Limite honesto: hoje **não existe API pública da Muse/Gi** para um app
+  de celular mandar pedidos e receber respostas sozinho, então nada sai
+  do aparelho automaticamente nesta etapa. O mecanismo de envio
+  automático já está pronto, mas **desligado por padrão**: um endereço
+  HTTPS configurável no painel (endpoint) que, se o Lucas aprovar e
+  preencher, recebe cada pedido por `POST` JSON
+  `{"id","text","createdAt","source":"jarvis-android"}` (a resposta pode
+  trazer `{"reply":"..."}`) e devolve respostas pendentes em
+  `GET <endereço>?ids=id1,id2` →
+  `{"responses":[{"id":"...","reply":"..."}]}`. Sem endereço aprovado,
+  nenhum dado sai do celular por aqui. Nenhuma senha ou credencial do
+  Lucas fica guardada neste mecanismo.
 - **Cérebro**: perguntas gerais vão para a mesma rota gratuita da página
   (Kilo Gateway, modelos `:free`, sem chave nem cadastro), com fila de
   modelos de reserva e respostas de 1–2 frases. Se o serviço estiver no
@@ -236,12 +257,40 @@ jarvis-android/
 │       ├── Prefs.kt               memória, anotações e ajustes salvos
 │       ├── BootReceiver.kt        religa o plantão ao ligar o celular
 │       ├── BluetoothHelper.kt     Bluetooth: estado, pareados, conectados
+│       ├── GiBridge.kt            ponte com a Gi: fila de pedidos + endpoint
 │       ├── Updater.kt             atualização dentro do app (update.json)
 │       ├── UpdateFileProvider.kt  entrega o APK baixado ao instalador
 │       └── Brain.kt               cérebro gratuito (Kilo Gateway :free)
 ├── update.json                    arquivo de versão consultado pelo app
 └── .github/workflows/build-apk.yml
 ```
+
+## Super IA — plano da ponte JARVIS <-> Gi
+
+O Lucas quer o JARVIS fazendo os dois trabalhos: boca/ouvido no celular
+e a Gi como cérebro pesado na nuvem. Construção por etapas, cada uma só
+avança com a aprovação dele:
+
+1. **Etapa 1 (v7, feita)**: fila local de pedidos por voz, envio manual
+   assistido pelo compartilhar do Android, resposta colada no painel e
+   falada pelo JARVIS, mecanismo de endpoint HTTPS pronto e desligado.
+2. **Etapa 2 (decisão do Lucas)**: escolher o canal automático. Opções
+   reais, sem custo e sem expor credenciais: (a) continuar no manual
+   assistido (zero risco, um toque dele por pedido); (b) a Gi montar um
+   endereço de ponte próprio (endpoint) que ela lê nas verificações dela
+   e responde — aí o Lucas aprova o endereço, liga o interruptor no
+   painel e o envio/resposta viram automáticos, com o pedido viajando
+   só para esse endereço; (c) se um dia a Muse abrir uma API/canal
+   oficial para apps, migrar para ele. Nunca: guardar senha do Lucas no
+   app, publicar pedidos em repositório público ou usar token dele
+   embutido no APK.
+3. **Etapa 3**: triagem inteligente — o JARVIS resolve sozinho o que é
+   local (hora, timer, clima, contas, Artefam) e só repassa à Gi o que
+   exige contas/ferramentas dela (Instagram, Gmail, Marketplace,
+   arquivos), avisando antes de repassar qualquer coisa sensível.
+4. **Etapa 4**: respostas proativas da Gi faladas pelo JARVIS (avisos de
+   interessados, Pix, resumo do dia) — só com autorização explícita do
+   Lucas para cada tipo de aviso.
 
 ## Próximos passos (ideias)
 

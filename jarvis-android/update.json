@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "6.0",
+  "versionCode": 7,
+  "versionName": "7.0",
   "apkUrl": "",
   "sha256": "",
-  "notes": "Atualização dentro do app e privacidade da escuta (sentinela estrito ou só no botão)."
+  "notes": "Etapa 1 da super IA: fila de pedidos para a Gi (pede pra Gi, envia pra Gi, resposta da Gi) e painel Conexão com a Gi."
 }

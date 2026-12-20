@@ -40,6 +40,10 @@ object JarvisState {
     /** Progresso do download 0..100, ou -1 sem download em andamento. */
     @Volatile var updateProgress: Int = -1
 
+    /** Muda a cada alteração da fila de pedidos para a Gi (v7). */
+    @Volatile var giQueueVersion: Int = 0
+    @Volatile var giStatus: String = "fila local pronta; envio automático desligado"
+
     val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val protocols: MutableList<Protocol> = Collections.synchronizedList(mutableListOf())
 

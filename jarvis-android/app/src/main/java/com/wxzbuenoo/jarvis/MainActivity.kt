@@ -72,6 +72,14 @@ class MainActivity : Activity() {
     private lateinit var buttonOnlyButton: Button
     private lateinit var bluetoothText: TextView
     private lateinit var bluetoothDevicesBox: LinearLayout
+    private lateinit var giText: TextView
+    private lateinit var giReplyField: EditText
+    private lateinit var giEndpointField: EditText
+    private lateinit var giEndpointSwitch: Switch
+
+    companion object {
+        const val EXTRA_SHARE_GI = "share_gi"
+    }
     private lateinit var rootLayout: LinearLayout
     private val panels = mutableListOf<LinearLayout>()
     private val labels = mutableListOf<TextView>()
@@ -430,6 +438,91 @@ class MainActivity : Activity() {
         })
         rootLayout.addView(panel("BLUETOOTH", bluetoothBox))
 
+        // Conexão com a Gi (v7, etapa 1 da super IA)
+        val giBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        giBox.addView(valueText(13f).apply {
+            text = "Fale \"JARVIS, pede pra Gi ...\" e o pedido fica guardado " +
+                "aqui. Toque em ENVIAR PARA A GI, escolha o aplicativo dela " +
+                "e confirme: é você quem envia. Quando ela responder, cole a " +
+                "resposta abaixo e o JARVIS fala ela para você. Nada sai do " +
+                "celular sozinho."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        giText = valueText(14f)
+        giBox.addView(giText)
+        val giRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        giRow.addView(quickButton("ENVIAR PARA A GI", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                shareGiRequests()
+            }
+        })
+        giRow.addView(quickButton("VER RESPOSTA", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                sendCommand("resposta da gi")
+            }
+        })
+        giBox.addView(giRow)
+        giReplyField = EditText(this).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#e8f8ff"))
+            setHintTextColor(Color.parseColor("#4d7d99"))
+            hint = "cole aqui a resposta da Gi"
+            isSingleLine = false
+        }
+        giBox.addView(giReplyField)
+        val giReplyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        giReplyRow.addView(quickButton("GUARDAR RESPOSTA", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                saveGiReply()
+            }
+        })
+        giReplyRow.addView(quickButton("LIMPAR RESPONDIDOS", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                GiBridge.clearAnswered(this@MainActivity)
+                refreshUi()
+            }
+        })
+        giBox.addView(giReplyRow)
+        giEndpointSwitch = toggleRow(
+            "Envio automático (só com endereço aprovado)",
+            GiBridge.endpointEnabled(this)
+        ) { value ->
+            GiBridge.setEndpointEnabled(this, value)
+            JarvisState.giStatus = if (value)
+                "envio automático ligado (precisa do endereço abaixo)"
+            else "envio automático desligado"
+            refreshUi()
+        }
+        giBox.addView(giEndpointSwitch)
+        giBox.addView(valueText(12f).apply {
+            text = "Endereço da ponte (HTTPS), só se a Gi montar um e você " +
+                "aprovar. Vazio = desligado, nada é enviado sozinho:"
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        giEndpointField = EditText(this).apply {
+            setText(GiBridge.endpointUrl(this@MainActivity))
+            textSize = 12f
+            setTextColor(Color.parseColor("#e8f8ff"))
+            setHintTextColor(Color.parseColor("#4d7d99"))
+            hint = "https://... (deixe vazio por enquanto)"
+            isSingleLine = false
+            setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus) {
+                    GiBridge.setEndpointUrl(
+                        this@MainActivity, text.toString()
+                    )
+                }
+            }
+        }
+        giBox.addView(giEndpointField)
+        rootLayout.addView(panel("CONEXÃO COM A GI", giBox))
+
         memoryText = valueText(14f)
         rootLayout.addView(panel("MEMÓRIA E ANOTAÇÕES", memoryText))
 
@@ -582,6 +675,17 @@ class MainActivity : Activity() {
         main.postDelayed({ frame.removeView(splash) }, 1500)
 
         requestPermissionsIfNeeded()
+        if (intent?.getBooleanExtra(EXTRA_SHARE_GI, false) == true) {
+            main.postDelayed({ shareGiRequests() }, 400)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent?.getBooleanExtra(EXTRA_SHARE_GI, false) == true) {
+            main.postDelayed({ shareGiRequests() }, 300)
+        }
     }
 
     override fun onResume() {
@@ -755,6 +859,20 @@ class MainActivity : Activity() {
             }
         }
 
+        val giQueue = GiBridge.queue(this)
+        giText.text = buildString {
+            append("Estado: ${JarvisState.giStatus}\n")
+            append(
+                "Fila: ${giQueue.count { it.status == "pendente" }} pendente(s), " +
+                    "${giQueue.count { it.status == "enviado" }} aguardando, " +
+                    "${giQueue.count { it.status == "respondido" }} respondido(s)"
+            )
+            giQueue.takeLast(5).forEach { req ->
+                append("\n• [${req.status}] ${req.text}")
+                if (req.reply.isNotBlank()) append("\n  Gi: ${req.reply}")
+            }
+        }
+
         val entries = synchronized(JarvisState.log) { JarvisState.log.toList() }
         logText.text = if (entries.isEmpty()) "sem interações ainda" else entries.joinToString("\n")
     }
@@ -815,6 +933,60 @@ class MainActivity : Activity() {
         Updater.downloadAndInstall(this, pasted) { _, _ ->
             runOnUiThread { refreshUi() }
         }
+    }
+
+    /** Abre o compartilhar do Android com os pedidos pendentes para a Gi. */
+    private fun shareGiRequests() {
+        GiBridge.setEndpointUrl(this, giEndpointField.text.toString())
+        val pend = GiBridge.pending(this)
+        if (pend.isEmpty()) {
+            JarvisState.giStatus = "nenhum pedido pendente para a Gi"
+            refreshUi()
+            return
+        }
+        if (GiBridge.endpointEnabled(this) &&
+            GiBridge.endpointUrl(this).startsWith("https://")
+        ) {
+            JarvisState.giStatus = "enviando à Gi…"
+            refreshUi()
+            GiBridge.sendPendingToEndpoint(this) { sent, error ->
+                runOnUiThread {
+                    JarvisState.giStatus = when {
+                        error != null -> "envio automático falhou: $error"
+                        sent > 0 -> "$sent pedido(s) enviado(s) à Gi"
+                        else -> "nada pendente para a Gi"
+                    }
+                    refreshUi()
+                }
+            }
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, GiBridge.shareText(pend))
+        }
+        // Marca como enviado ao abrir o compartilhar: o Lucas escolhe o
+        // aplicativo da Gi e confirma lá. Se desistir, o pedido continua
+        // na fila como aguardando e dá para pedir de novo.
+        GiBridge.markSent(this, pend.map { it.id })
+        JarvisState.giStatus = "pedido(s) a caminho da Gi"
+        startActivity(Intent.createChooser(send, "Enviar para a Gi"))
+        refreshUi()
+    }
+
+    private fun saveGiReply() {
+        val reply = giReplyField.text.toString().trim()
+        if (reply.isBlank()) {
+            JarvisState.giStatus = "cole a resposta da Gi primeiro"
+            refreshUi()
+            return
+        }
+        val target = GiBridge.setReply(this, reply)
+        giReplyField.setText("")
+        JarvisState.giStatus = if (target != null)
+            "resposta da Gi guardada" else "nenhum pedido para responder"
+        refreshUi()
+        if (target != null) sendCommand("resposta da gi")
     }
 
     private fun sendCommand(command: String) {

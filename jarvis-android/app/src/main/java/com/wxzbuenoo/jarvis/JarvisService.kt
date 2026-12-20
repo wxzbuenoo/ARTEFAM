@@ -914,10 +914,56 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 BluetoothHelper.openSettings(this)
                 speak("Bluetooth aberto, senhor. Toque no aparelho para desconectar.")
             }
+            // Ponte com a Gi (v7): fila local de pedidos.
+            giRequestText(command) != null -> {
+                val text = giRequestText(command)!!
+                if (text.isBlank()) {
+                    speak("Pedir o quê para a Gi, senhor?")
+                } else {
+                    GiBridge.add(this, text)
+                    JarvisState.addLog("Pedido para a Gi guardado: $text")
+                    speak(
+                        "Pedido para a Gi guardado, senhor. " +
+                            "Diga envia para a Gi quando quiser mandar."
+                    )
+                    maybeSendGiEndpoint()
+                }
+            }
+            command == "envia pra gi" || command == "envia para a gi" ||
+                command == "manda os pedidos pra gi" ||
+                command == "enviar pedidos pra gi" -> sendGiRequests()
+            command.contains("verifica") && command.contains("resposta") &&
+                command.contains("gi") -> checkGiReplies()
+            command.contains("resposta da gi") ||
+                command.contains("a gi respondeu") -> {
+                val answered = GiBridge.lastAnswered(this)
+                val waiting = GiBridge.awaiting(this).size
+                val pend = GiBridge.pending(this).size
+                speak(
+                    when {
+                        answered != null -> "A Gi respondeu: ${answered.reply}"
+                        waiting > 0 -> "Ainda sem resposta da Gi, senhor. " +
+                            "$waiting pedido aguardando."
+                        pend > 0 -> "$pend pedido ainda não enviado, senhor. " +
+                            "Diga envia para a Gi."
+                        else -> "Nenhum pedido para a Gi, senhor."
+                    }
+                )
+            }
+            command.contains("pedidos pra gi") || command.contains("pedidos para a gi") ||
+                command.contains("fila da gi") -> {
+                val list = GiBridge.queue(this)
+                speak(
+                    if (list.isEmpty()) "Fila da Gi vazia, senhor."
+                    else "Fila da Gi: " + list.takeLast(3).joinToString("; ") {
+                        "${it.text} (${it.status})"
+                    } + ", senhor."
+                )
+            }
             command.contains("briefing") -> briefing()
             command.contains("diagnostico") -> diagnostico()
             command.contains("comandos") || command == "ajuda" ->
-                speak("Comandos: briefing, diagnóstico, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
+                speak("Comandos: briefing, diagnóstico, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -1140,6 +1186,100 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     }
 
     // ---------- Briefing / diagnóstico / clima ----------
+
+    // ---------- Ponte com a Gi (v7) ----------
+
+    /**
+     * Extrai o pedido de "pede pra Gi ...", "manda pra Gi ...",
+     * "pergunta pra Gi ...", "fala pra Gi ..." (comando já normalizado,
+     * sem acento). Devolve null se não for um pedido para a Gi.
+     */
+    private fun giRequestText(command: String): String? {
+        val prefixes = listOf(
+            "pede pra gi", "pede para a gi", "pede para gi",
+            "manda pra gi", "manda para a gi", "manda para gi",
+            "pergunta pra gi", "pergunta para a gi",
+            "fala pra gi", "fala para a gi",
+            "pedido pra gi", "pedido para a gi"
+        )
+        for (prefix in prefixes) {
+            if (command == prefix) return ""
+            if (command.startsWith("$prefix ")) {
+                return command.removePrefix(prefix).trim()
+                    .removePrefix("que ").trim()
+            }
+        }
+        return null
+    }
+
+    /** Abre o painel já na tela de compartilhar os pedidos pendentes. */
+    private fun sendGiRequests() {
+        val pend = GiBridge.pending(this)
+        if (pend.isEmpty()) {
+            speak("Nenhum pedido pendente para a Gi, senhor.")
+            return
+        }
+        if (GiBridge.endpointEnabled(this) &&
+            GiBridge.endpointUrl(this).startsWith("https://")
+        ) {
+            maybeSendGiEndpoint(announce = true)
+            return
+        }
+        speak("Abrindo para enviar à Gi, senhor. Escolha o aplicativo dela.")
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(MainActivity.EXTRA_SHARE_GI, true)
+        startActivity(intent)
+    }
+
+    private fun maybeSendGiEndpoint(announce: Boolean = false) {
+        if (!GiBridge.endpointEnabled(this) ||
+            !GiBridge.endpointUrl(this).startsWith("https://")
+        ) return
+        GiBridge.sendPendingToEndpoint(this) { sent, error ->
+            main.post {
+                JarvisState.giStatus = when {
+                    error != null -> "envio automático falhou: $error"
+                    sent > 0 -> "$sent pedido(s) enviado(s) à Gi"
+                    else -> "nada pendente para a Gi"
+                }
+                if (announce) {
+                    speak(
+                        if (error != null) "Não consegui enviar à Gi agora, senhor."
+                        else "Enviado à Gi, senhor."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun checkGiReplies() {
+        if (!GiBridge.endpointEnabled(this) ||
+            !GiBridge.endpointUrl(this).startsWith("https://")
+        ) {
+            val answered = GiBridge.lastAnswered(this)
+            speak(
+                if (answered != null) "A Gi respondeu: ${answered.reply}"
+                else "Envio automático desligado, senhor. " +
+                    "Cole a resposta da Gi no painel."
+            )
+            return
+        }
+        speak("Verificando respostas da Gi, senhor.")
+        GiBridge.checkEndpointReplies(this) { answered, error ->
+            main.post {
+                val last = GiBridge.lastAnswered(this)
+                speak(
+                    when {
+                        error != null -> "Não consegui verificar agora, senhor."
+                        answered > 0 && last != null ->
+                            "A Gi respondeu: ${last.reply}"
+                        else -> "Ainda sem resposta da Gi, senhor."
+                    }
+                )
+            }
+        }
+    }
 
     private fun greeting(): String {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
