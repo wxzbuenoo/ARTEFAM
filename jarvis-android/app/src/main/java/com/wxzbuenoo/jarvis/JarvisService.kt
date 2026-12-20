@@ -333,6 +333,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     private fun startPlantao(announce: Boolean) {
         Prefs.migrateV20(this) // v20: destrava ajustes de escuta presos
+        Prefs.migrateV21(this) // v21: super IA, sem perder memória/tarefas
         running = true
         Prefs.setWasRunning(this, true)
         Prefs.setUserOff(this, false)
@@ -2045,6 +2046,18 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                         else " Nenhuma tarefa rodando neste instante."
                 )
             }
+            command.contains("servidor") -> {
+                // v21: status do servidor do agente, curto e honesto.
+                if (!AgentServer.configured(this)) {
+                    speak("Servidor ainda não conectado, senhor. Cérebro na nuvem ativo. Toque longo no núcleo para conectar.")
+                } else {
+                    thread(name = "jarvis-server-health") {
+                        val ok = AgentServer.health(this)
+                        speak(if (ok) "Servidor do agente online, senhor."
+                              else "Servidor não respondeu, senhor. Cérebro na nuvem assumiu.")
+                    }
+                }
+            }
             command.contains("comandos") || command == "ajuda" ->
                 speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. E também: verifica vírus, quantos agentes, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.", long = true)
             command.contains("ativar armadura") || command == "armadura" -> {
@@ -3541,7 +3554,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 "explica", "explique", "resumo", "resuma", "detalha", "lista"
             ).any { question.contains(it) }
             val answer = Brain.ask(
-                question, Prefs.facts(this), ctxParts.joinToString(". "), longAnswer
+                question, Prefs.facts(this), ctxParts.joinToString(". "),
+                longAnswer, appContext = this
             )
             if (answer != null) {
                 JarvisState.brainStatus = "online"

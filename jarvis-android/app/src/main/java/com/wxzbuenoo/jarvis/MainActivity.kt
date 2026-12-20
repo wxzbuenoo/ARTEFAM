@@ -266,6 +266,13 @@ class MainActivity : Activity() {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 talkNow()
             }
+            // v21: toque longo no núcleo conecta o servidor do agente
+            // (endereço + token só dele, guardados só no aparelho).
+            setOnLongClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                serverDialog()
+                true
+            }
         }
         rootLayout.addView(core)
 
@@ -1733,5 +1740,34 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } catch (_: Exception) { /* sem tela disponível neste aparelho */ }
         }
+    }
+
+    /** v21: conectar o servidor do agente (super IA). */
+    private fun serverDialog() {
+        val urlField = EditText(this).apply {
+            hint = "Endereço do servidor (https://...)"
+            setText(Prefs.serverUrl(this@MainActivity))
+        }
+        val tokenField = EditText(this).apply {
+            hint = "Token (segredo só seu)"
+            setText(Prefs.serverToken(this@MainActivity))
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(urlField); addView(tokenField)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Servidor do agente")
+            .setMessage("Cérebro fora do celular. Sem servidor, o JARVIS usa a nuvem direto.")
+            .setView(box)
+            .setPositiveButton("Salvar") { _, _ ->
+                Prefs.setServer(this, urlField.text.toString(),
+                    tokenField.text.toString())
+                Toast.makeText(this, "Servidor salvo, senhor.",
+                    Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 }

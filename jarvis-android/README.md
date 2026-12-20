@@ -705,6 +705,35 @@ gradle assembleDebug   # ou ./gradlew assembleDebug, se tiver o wrapper
 # APK em app/build/outputs/apk/debug/app-debug.apk
 ```
 
+
+## v21 — Super IA (reconstrução, 20/12/2026)
+
+Arquitetura nova, igual ao vídeo que o Lucas mandou (agente tipo Hermes):
+o cérebro mora FORA do celular e o app é boca/ouvido fino.
+
+- **Servidor do agente** (`server/jarvis_server.py`, Python puro, sem
+  instalar nada): memória própria, conhecimento da Artefam e da rotina
+  do Lucas, ferramentas (tarefas, anotações, orçamento Artefam por m²,
+  resumo, agentes nomeados), skills e cérebro gratuito na nuvem.
+  Canal autenticado por token que só o Lucas sabe; sem token, nada
+  responde. Pedidos não são publicados nem vão para log. Testado:
+  auth recusando sem token, memória persistindo, orçamento calculando
+  e cérebro respondendo curto.
+- **App fino**: wake word, escuta permanente, voz neural, painel limpo
+  bonito fluido e comandos locais do celular (lanterna, não perturbe,
+  abrir app) continuam locais e silenciosos. Toque longo no núcleo
+  conecta o servidor (endereço + token guardados só no aparelho);
+  comando "JARVIS, servidor" diz o status.
+- **Sem servidor configurado/alcançável**: o app usa o cérebro na nuvem
+  direto, já com o mesmo conhecimento da Artefam/rotina/skills — nada
+  quebra, respostas curtas, silêncio durante o processamento.
+- **Migração**: instala por cima (mesma chave), memória/anotações/
+  tarefas/orçamentos preservados (mesmas chaves).
+- **Limite honesto**: o ambiente da Gi (VM) não aceita conexões de
+  entrada, então um servidor sempre ligado lá não é alcançável pelo
+  celular. O servidor é o programa pronto para rodar numa máquina do
+  Lucas (PC de casa/Raspberry); enquanto não roda, a nuvem segura.
+
 ## Limites honestos
 
 - **Bateria**: microfone ouvindo o tempo todo gasta bateria de verdade.

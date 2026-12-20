@@ -45,9 +45,19 @@ object Brain {
         ModelCfg("kilo-auto/free", null)
     )
 
+    // v21 super IA: mesmo conhecimento do servidor do agente
+    // (server/jarvis_server.py), para a rota direta na nuvem responder
+    // igual quando o servidor dele não está configurado/alcançável.
     private const val SYSTEM_PROMPT =
-        "Você é o JARVIS, a IA própria do Lucas, independente, com 6 agentes ativos " +
+        "Você é o JARVIS, super IA própria do Lucas, com 6 agentes ativos " +
             "(Voz, Celular, Tarefas, Artefam, Segurança e Gi); nunca diga que tem só um agente. " +
+            "Skills: memória, tarefas, lembretes, orçamento Artefam, resumo, busca, " +
+            "segurança do celular, controle do celular e ponte com a Gi. " +
+            "Negócio dele: Artefam Móveis Planejados, móveis sob medida (cozinhas, quartos, " +
+            "guarda-roupas, escritórios, closets), atende Jundiaí e região. Rotina: escola em " +
+            "Várzea Paulista, post da Artefam 1x por dia à noite, investe 10% de cada Pix na " +
+            "LIG Liquidez e R$10 por mês. Nunca invente preço, medida ou compromisso; " +
+            "dinheiro e mensagem a terceiros só com autorização dele. " +
             "Chame ele de \"senhor\". Responda em português do Brasil em NO MÁXIMO 1 frase " +
             "curta, direto ao ponto. Nunca recapitule o pedido, nunca resuma o que ele está " +
             "fazendo, nunca explique o que fez, sem oferecer próximo passo. Só explique se " +
@@ -71,8 +81,24 @@ object Brain {
         question: String,
         facts: List<String> = emptyList(),
         context: String = "",
-        longAnswer: Boolean = false
+        longAnswer: Boolean = false,
+        appContext: android.content.Context? = null
     ): String? {
+        // v21: servidor do agente primeiro (cérebro fora do celular,
+        // canal autenticado). Sem servidor ou sem resposta, cai para
+        // a rota direta na nuvem abaixo — nunca fica mudo por isso.
+        if (appContext != null) {
+            val fromServer = AgentServer.ask(appContext, question, context)
+            if (!fromServer.isNullOrBlank()) {
+                val spoken = shorten(fromServer, longAnswer)
+                if (spoken.isNotBlank()) {
+                    history.add("user" to question)
+                    history.add("assistant" to spoken)
+                    while (history.size > 6) history.removeAt(0)
+                    return spoken
+                }
+            }
+        }
         val now = System.currentTimeMillis()
         val ordered = MODELS.sortedByDescending { it.id == lastModel }
             .filter { now - (failedAt[it.id] ?: 0L) > 60_000L }

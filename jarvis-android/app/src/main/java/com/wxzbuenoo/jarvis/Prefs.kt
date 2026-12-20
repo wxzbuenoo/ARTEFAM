@@ -343,4 +343,31 @@ object Prefs {
         prefs(ctx).getBoolean("smart_battery", true)
     fun setSmartBattery(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("smart_battery", value).apply()
+
+    // ---------- v21: servidor do agente (super IA) ----------
+    /**
+     * Endereço + token do servidor do agente, guardados SÓ no aparelho.
+     * Nunca vão para o repositório nem para o APK. Sem isso, o app usa
+     * o cérebro na nuvem direto. Configurar: toque longo no núcleo.
+     */
+    fun serverUrl(ctx: Context): String =
+        prefs(ctx).getString("agent_server_url", "") ?: ""
+    fun serverToken(ctx: Context): String =
+        prefs(ctx).getString("agent_server_token", "") ?: ""
+    fun setServer(ctx: Context, url: String, token: String) =
+        prefs(ctx).edit()
+            .putString("agent_server_url", url.trim())
+            .putString("agent_server_token", token.trim())
+            .apply()
+
+    /**
+     * v21 migração super IA: memória, anotações, tarefas, orçamentos e
+     * ajustes existentes ficam exatamente como estão (mesmas chaves,
+     * mesmo aparelho, instala por cima). Só marca a nova arquitetura.
+     */
+    fun migrateV21(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.getBoolean("super_ia_v21", false)) return
+        p.edit().putBoolean("super_ia_v21", true).apply()
+    }
 }
