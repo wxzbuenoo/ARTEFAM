@@ -636,12 +636,14 @@ class MainActivity : Activity() {
         rateBar.setOnSeekBarChangeListener(voiceListener)
         pitchBar.setOnSeekBarChangeListener(voiceListener)
         val voicePresetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        voicePresetRow.addView(quickButton("VOZ JARVIS", "voz jarvis"))
+        voicePresetRow.addView(quickButton("VOZ JARVIS NATURAL", "voz jarvis natural"))
         voicePresetRow.addView(quickButton("VOZ NORMAL", "voz normal"))
         voiceBox.addView(voicePresetRow)
         voiceBox.addView(valueText(12f).apply {
-            text = "Voz JARVIS: grave, calma e formal, no estilo do filme " +
-                "(aproximação com a voz do aparelho, sem clonar o ator)."
+            text = "Voz JARVIS natural: personalidade do filme, sem voz robótica — " +
+                "usa a voz mais humanizada do aparelho, ritmo calmo e pausas " +
+                "naturais (aproximação de estilo, sem clonar o ator). " +
+                "Por voz: \"voz jarvis natural\" ou \"tira a voz robótica\"."
             setTextColor(Color.parseColor("#8fc3de"))
         })
         rootLayout.addView(panel("AJUSTES DE VOZ", voiceBox))

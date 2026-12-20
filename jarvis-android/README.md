@@ -189,6 +189,24 @@ aplicativo fechado e a tela desligada.
   chave ..." guarda valor/destinatário, copia a chave e abre o Inter.
   Nunca executa o Pix nem guarda senha; quem confirma é o Lucas, com
   biometria/responsável.
+- **Voz JARVIS natural (v9)**: o Lucas pediu a personalidade do JARVIS
+  do filme sem a voz robótica. A v8 forçava o tom grave demais (0,62) e
+  era isso que soava robô. Agora o tom fica quase natural (0,90), o ritmo
+  calmo (0,96), e o app escolhe sozinho a voz pt-BR mais humanizada do
+  aparelho — voz de rede/neural do motor de TTS quando existe, depois
+  qualidade alta e nome masculino — evitando vozes compactas/robóticas.
+  Respostas longas são faladas frase a frase, com pausa natural entre
+  elas, sem cortar. O cérebro ganhou a personalidade: calmo, educado,
+  confiante, leve ironia britânica, frases como "Pois não, senhor",
+  "Às suas ordens" e "Como desejar, senhor", sem explicação longa.
+  Predefinição **VOZ JARVIS NATURAL** no painel **AJUSTES DE VOZ** (os
+  controles de velocidade/tom continuam), por voz: "voz jarvis natural"
+  ou "tira a voz robótica"; "voz normal" volta. Ligada por padrão na
+  atualização. Limite honesto: quem fala é o motor de voz do aparelho —
+  se ele só tiver voz compacta embutida (sem voz neural/de rede baixada),
+  melhora o ritmo e o tom, mas o timbre continua o do aparelho; baixar a
+  voz pt-BR de alta qualidade nas configurações de TTS do Android ajuda
+  muito. Sem clonar a voz do ator.
 
 ## Como instalar no celular (jeito fácil)
 

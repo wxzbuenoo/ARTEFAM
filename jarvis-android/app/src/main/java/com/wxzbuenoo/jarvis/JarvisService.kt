@@ -437,11 +437,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             stopListening()
             if (ttsReady) {
                 if (Prefs.jarvisVoice(this)) {
-                    // Voz JARVIS do filme (v8): grave, calma, formal.
-                    // Aproximação de estilo com o TTS do aparelho,
-                    // sem clonar a voz do ator.
-                    tts?.setPitch(0.62f)
-                    tts?.setSpeechRate(0.92f)
+                    // Voz JARVIS natural (v9): personalidade do filme sem
+                    // voz robótica. O tom fica quase natural (forçar grave
+                    // demais é o que deixava robótico na v8); o caráter vem
+                    // da voz mais humanizada do aparelho, do ritmo calmo e
+                    // das pausas entre frases. Sem clonar a voz do ator.
+                    tts?.setPitch(0.90f)
+                    tts?.setSpeechRate(0.96f)
                     pickJarvisVoice()
                 } else {
                     tts?.setPitch(Prefs.voicePitch(this))
@@ -450,11 +452,27 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 val params = Bundle().apply {
                     putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
                 }
-                // Fila, sem cortar a fala anterior no meio.
-                pendingUtterances++
-                tts?.speak(text, TextToSpeech.QUEUE_ADD, params, "jarvis-${System.currentTimeMillis()}")
+                // Fila, sem cortar a fala anterior no meio. Respostas
+                // longas vão frase a frase, com pausa natural entre elas,
+                // igual gente falando — nada de despejar tudo de uma vez.
+                val chunks = splitForSpeech(text)
+                chunks.forEachIndexed { index, chunk ->
+                    pendingUtterances++
+                    tts?.speak(
+                        chunk, TextToSpeech.QUEUE_ADD, params,
+                        "jarvis-${System.currentTimeMillis()}-$index"
+                    )
+                    if (index < chunks.lastIndex) {
+                        pendingUtterances++
+                        tts?.playSilentUtterance(
+                            pauseAfter(chunk), TextToSpeech.QUEUE_ADD,
+                            "jarvis-pause-${System.currentTimeMillis()}-$index"
+                        )
+                    }
+                }
                 // Segurança: se o TTS não avisar o fim, volta a ouvir mesmo assim.
-                main.postDelayed({ if (speaking) { pendingUtterances = 0; onSpeechFinished() } }, 45_000)
+                val safetyMs = (20_000L + text.length * 140L).coerceAtMost(120_000L)
+                main.postDelayed({ if (speaking) { pendingUtterances = 0; onSpeechFinished() } }, safetyMs)
             } else {
                 main.postDelayed({ onSpeechFinished() }, 800)
             }
@@ -971,9 +989,12 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 )
             }
             command.contains("voz jarvis") || command.contains("voz do filme") ||
-                command.contains("voz do homem de ferro") -> {
+                command.contains("voz do homem de ferro") ||
+                command.contains("voz natural") ||
+                command.contains("tira a voz robotica") ||
+                command.contains("sem voz de robo") -> {
                 Prefs.setJarvisVoice(this, true)
-                speak("Pois não, senhor. Voz JARVIS ativada.")
+                speak("Como desejar, senhor. Voz natural ativada.")
             }
             command.contains("voz normal") -> {
                 Prefs.setJarvisVoice(this, false)
@@ -1244,17 +1265,81 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     // ---------- Voz JARVIS / Prepara o Pix (v8) ----------
 
-    /** Escolhe a voz pt-BR mais grave/masculina disponível no aparelho. */
+    /**
+     * Escolhe a voz pt-BR mais natural/humanizada do aparelho (v9).
+     * Vozes de rede/neural do motor de TTS soam muito menos robóticas que
+     * as compactas embutidas, então elas ganham; depois vêm qualidade alta,
+     * latência baixa e nome masculino (o JARVIS do filme é um mordomo).
+     * Se nada disso existir, mantém a voz padrão do aparelho.
+     */
     private fun pickJarvisVoice() {
         try {
             val voices = tts?.voices ?: return
             val pt = voices.filter { it.locale?.language == "pt" }
-            val chosen = pt.firstOrNull {
-                val n = it.name.lowercase()
-                n.contains("male") || n.contains("homem") || n.contains("masculin")
-            } ?: pt.maxByOrNull { it.quality }
-            if (chosen != null) tts?.voice = chosen
+            if (pt.isEmpty()) return
+            fun score(v: android.speech.tts.Voice): Int {
+                var points = 0
+                val name = v.name.lowercase()
+                // pt-BR exato vale mais que pt-PT genérico.
+                if (v.locale?.country.equals("BR", ignoreCase = true)) points += 40
+                // Voz de rede/neural: a mais humanizada que o aparelho tem.
+                if (v.isNetworkConnectionRequired) points += 60
+                if (v.features?.contains(
+                        TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS
+                    ) == true
+                ) points += 30
+                // Qualidade e latência declaradas pelo motor.
+                points += v.quality / 10
+                points -= v.latency / 50
+                // Mordomo: nome masculino quando o motor declara.
+                if (name.contains("male") || name.contains("homem") ||
+                    name.contains("masculin") || name.contains("-m-") ||
+                    name.endsWith("-m")
+                ) points += 25
+                if (name.contains("female") || name.contains("mulher") ||
+                    name.contains("feminin")
+                ) points -= 15
+                // Nomes de vozes compactas/robóticas conhecidas perdem.
+                if (name.contains("compact") || name.contains("robot") ||
+                    name.contains("espeak") || name.contains("pico")
+                ) points -= 50
+                return points
+            }
+            val chosen = pt.maxByOrNull { score(it) }
+            if (chosen != null && tts?.voice?.name != chosen.name) {
+                tts?.voice = chosen
+                JarvisState.addLog("Voz natural escolhida: ${chosen.name}")
+            }
         } catch (_: Exception) { /* mantém a voz padrão */ }
+    }
+
+    /** Quebra a resposta em frases para falar com pausas naturais (v9). */
+    private fun splitForSpeech(text: String): List<String> {
+        val clean = text.trim().replace(Regex("\\s+"), " ")
+        if (clean.length <= 90) return listOf(clean)
+        val sentences = clean.split(Regex("(?<=[.!?…])\\s+"))
+            .map { it.trim() }.filter { it.isNotBlank() }
+        if (sentences.size <= 1) return listOf(clean)
+        // Junta frases curtinhas com a seguinte para não picotar a fala.
+        val chunks = mutableListOf<String>()
+        var current = ""
+        for (sentence in sentences) {
+            current = if (current.isBlank()) sentence else "$current $sentence"
+            if (current.length >= 60) {
+                chunks.add(current)
+                current = ""
+            }
+        }
+        if (current.isNotBlank()) chunks.add(current)
+        return chunks.ifEmpty { listOf(clean) }
+    }
+
+    /** Pausa depois de cada frase: respiro de gente, não de robô (v9). */
+    private fun pauseAfter(chunk: String): Long = when {
+        chunk.endsWith("?") -> 380L
+        chunk.endsWith("!") -> 320L
+        chunk.endsWith("…") || chunk.endsWith("...") -> 450L
+        else -> 280L
     }
 
     /**

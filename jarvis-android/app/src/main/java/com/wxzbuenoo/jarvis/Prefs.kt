@@ -70,8 +70,21 @@ object Prefs {
             .apply()
     }
 
-    /** Predefinição "Voz JARVIS" do filme (v8): grave, calma, formal. */
-    fun jarvisVoice(ctx: Context): Boolean = prefs(ctx).getBoolean("jarvis_voice", false)
+    /**
+     * Voz JARVIS natural (v9): personalidade do filme, sem voz robótica.
+     * Ligada por padrão a pedido do Lucas; "voz normal" desliga.
+     */
+    fun jarvisVoice(ctx: Context): Boolean {
+        // v9: liga a voz natural uma vez na atualização, mesmo se a
+        // preferência antiga estava desligada. Depois, vale a escolha dele.
+        val p = prefs(ctx)
+        if (!p.getBoolean("jarvis_voice_v9", false)) {
+            p.edit().putBoolean("jarvis_voice", true)
+                .putBoolean("jarvis_voice_v9", true).apply()
+            return true
+        }
+        return p.getBoolean("jarvis_voice", true)
+    }
     fun setJarvisVoice(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("jarvis_voice", value).apply()
 
