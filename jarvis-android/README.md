@@ -84,6 +84,47 @@ aplicativo fechado e a tela desligada.
   **Ignorar quando outro app toca** (ligado por padrão) ou por voz:
   "JARVIS, ignora outros apps" / "JARVIS, escuta mesmo com vídeo".
   A própria voz do JARVIS nunca dispara a pausa.
+- **Atualização dentro do app (v6)**: painel **ATUALIZAÇÃO** com versão
+  instalada, última verificação e estado; botão **Verificar atualização**,
+  comando de voz "JARVIS, verificar atualização" e verificação automática
+  1x por dia (interruptor no painel). Ele consulta o arquivo de versão
+  `jarvis-android/update.json` deste repositório (endereço configurável no
+  painel). Havendo versão nova, ele avisa falando e por notificação.
+  **Baixar e instalar** baixa o APK com barra de progresso, confere
+  pacote/versão (e o sha256, se o update.json trouxer) e abre o instalador
+  do sistema — o Lucas só confirma, porque o Android não deixa nenhum app
+  se instalar sozinho. Limite honesto: o APK **não** fica publicado por
+  padrão; enquanto o campo `apkUrl` do update.json estiver vazio, ele só
+  avisa que há versão nova. O download automático liga quando a Gi
+  preencher o `apkUrl` com o link temporário da versão, ou quando o Lucas
+  colar um link de APK direto no painel.
+- **Apito depois de acordado (v6)**: o Lucas relatou que, depois de
+  acordar, o reconhecedor reiniciava ouvindo o ambiente e apitava a cada
+  reinício. Agora a sessão acordada é longa (janelas de silêncio maiores,
+  reinício calmo com backoff maior quando o erro é só silêncio), a fala do
+  ambiente não renova a janela acordada para sempre (teto de ~60s por
+  chamado), o mute dos streams do beep é reaplicado a cada início de
+  escuta e o stream de toque é mutado só por um instante no ligar/desligar
+  do reconhecedor (sem silenciar ligações). O reconhecedor on-device, que
+  não apita, continua sendo o preferido. O diagnóstico fala quantos
+  reinícios de escuta houve na sessão.
+- **Privacidade da escuta (v6)**: painel **PRIVACIDADE DA ESCUTA** com
+  duas opções. **Sentinela (pelo nome)**, padrão: para acordar pelo nome,
+  o celular escuta só a palavra "JARVIS" (igual "Ok Google"); enquanto ele
+  não chamar, nada do que for ouvido é processado, guardado ou mostrado —
+  sem texto parcial no painel, sem registro, sem cérebro. **Só no botão**:
+  microfone totalmente desligado até tocar no núcleo, no botão **Falar
+  agora** ou na ação **Falar** da notificação; depois da conversa, desliga
+  de novo sozinho. Por voz: "JARVIS, só no botão" / "JARVIS, modo
+  sentinela". A pausa quando outro app toca (v5) continua valendo.
+- **Bluetooth (v6)**: painel **BLUETOOTH** com estado
+  (ligado/desligado), aparelhos pareados e quais estão conectados no
+  perfil de áudio (fone/caixinha); tocar num aparelho abre a tela
+  Bluetooth do Android. Por voz: "JARVIS, quais aparelhos bluetooth?",
+  "conectar bluetooth" e "desconectar bluetooth". Limite honesto: o
+  Android não tem API pública para um app comum conectar/desconectar
+  fone A2DP direto, então a confirmação é na tela do sistema. Permissão
+  `BLUETOOTH_CONNECT` pedida ao tocar em **Abrir Bluetooth**.
 - **Cérebro**: perguntas gerais vão para a mesma rota gratuita da página
   (Kilo Gateway, modelos `:free`, sem chave nem cadastro), com fila de
   modelos de reserva e respostas de 1–2 frases. Se o serviço estiver no
@@ -166,9 +207,18 @@ gradle assembleDebug   # ou ./gradlew assembleDebug, se tiver o wrapper
   acorda — é o comportamento pedido; pause o vídeo ou desligue o
   interruptor no painel para falar com ele. Um vídeo que fale "JARVIS"
   bem no primeiro instante, antes da pausa, ainda pode acordá-lo uma vez.
-- **Privacidade**: com o plantão ligado, o microfone fica aberto e o áudio
-  vai para o reconhecedor de voz do Android. As perguntas ao cérebro vão
-  para o Kilo Gateway. Não fale senha nem dado sensível perto dele.
+- **Privacidade**: no modo sentinela, para acordar pelo nome o celular
+  precisa escutar só a palavra "JARVIS" (igual "Ok Google"); antes do
+  chamado, nada é processado, guardado ou mostrado pelo app, mas o áudio
+  passa pelo reconhecedor de voz do Android. No modo **Só no botão**, o
+  microfone fica totalmente desligado até o toque. Depois do chamado, as
+  perguntas ao cérebro vão para o Kilo Gateway. Não fale senha nem dado
+  sensível perto dele.
+- **Atualização (v6)**: o app só baixa APK de link https, confere se é o
+  mesmo aplicativo e uma versão mais nova antes de abrir o instalador, e
+  pede a permissão "instalar aplicativos desconhecidos" para o próprio
+  JARVIS na primeira vez. Sem `apkUrl` no update.json (padrão), não há
+  download automático — só o aviso de versão nova.
 
 ## Estrutura
 
@@ -185,7 +235,11 @@ jarvis-android/
 │       ├── JarvisState.kt         estado compartilhado serviço ↔ painel
 │       ├── Prefs.kt               memória, anotações e ajustes salvos
 │       ├── BootReceiver.kt        religa o plantão ao ligar o celular
+│       ├── BluetoothHelper.kt     Bluetooth: estado, pareados, conectados
+│       ├── Updater.kt             atualização dentro do app (update.json)
+│       ├── UpdateFileProvider.kt  entrega o APK baixado ao instalador
 │       └── Brain.kt               cérebro gratuito (Kilo Gateway :free)
+├── update.json                    arquivo de versão consultado pelo app
 └── .github/workflows/build-apk.yml
 ```
 

@@ -58,6 +58,14 @@ import kotlin.concurrent.thread
  * AudioManager.isMusicActive + AudioPlaybackCallback; a própria voz do
  * JARVIS (que sai no stream de música) nunca dispara a pausa: enquanto ele
  * fala/pensa e por uma folga curta depois, a detecção fica suspensa.
+ *
+ * v6: atualização dentro do app (Updater) e privacidade da escuta.
+ * Sentinela estrito (padrão): enquanto o Lucas não chamar "JARVIS", nada
+ * do que for ouvido é processado, guardado ou mostrado — sem texto
+ * parcial, sem nível de mic, sem registro, sem cérebro; o reconhecedor
+ * só procura o nome (igual "Ok Google"). Modo "Só no botão": microfone
+ * totalmente desligado até tocar no núcleo/botão do painel ou na ação
+ * "Falar" da notificação; depois da conversa, desliga de novo sozinho.
  */
 class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListener {
 
@@ -66,6 +74,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         const val ACTION_STOP = "com.wxzbuenoo.jarvis.STOP"
         const val ACTION_COMMAND = "com.wxzbuenoo.jarvis.COMMAND"
         const val ACTION_REFRESH_SETTINGS = "com.wxzbuenoo.jarvis.REFRESH_SETTINGS"
+        const val ACTION_LISTEN_ONCE = "com.wxzbuenoo.jarvis.LISTEN_ONCE"
+        const val ACTION_UPDATE_CHECK = "com.wxzbuenoo.jarvis.UPDATE_CHECK"
+        const val ACTION_UPDATE_DOWNLOAD = "com.wxzbuenoo.jarvis.UPDATE_DOWNLOAD"
         const val EXTRA_COMMAND = "command"
         private const val CHANNEL_ID = "jarvis_plantao"
         private const val NOTIF_ID = 1
@@ -101,11 +112,28 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private var pendingUtterances = 0
     // v5: pausa enquanto outro app toca
     private var mediaPaused = false
+    // v6: teto da janela acordada — fala do ambiente não renova para sempre.
+    private var awakeHardCap = 0L
+    private var recognizerRestarts = 0
     private var mediaQuietSince = 0L
     private var ownAudioGraceUntil = 0L
     private var playbackCallback: AudioManager.AudioPlaybackCallback? = null
     private val timerRunnables = mutableMapOf<String, Runnable>()
     private val restartRunnable = Runnable { startListening() }
+    // v6: no modo "Só no botão", desliga o mic quando a janela acaba.
+    private val buttonWindowRunnable = Runnable {
+        if (Prefs.buttonOnly(this) && running &&
+            System.currentTimeMillis() > awakeUntil && !speaking && !thinking
+        ) {
+            stopListening()
+            JarvisState.hearing = false
+            JarvisState.partialHeard = ""
+            JarvisState.micLevel = 0f
+            JarvisState.micStatus = "desligado (só no botão)"
+            updateMode()
+            updateNotification(null)
+        }
+    }
     private val mediaCheckRunnable = object : Runnable {
         override fun run() {
             checkOtherAppAudio()
@@ -131,13 +159,44 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             }
             ACTION_REFRESH_SETTINGS -> {
                 // Interruptores do painel mexidos ("Silenciar apito",
-                // "Ignorar quando outro app toca").
+                // "Ignorar quando outro app toca", modo de escuta).
                 if (running) {
                     applyBeepSilence()
                     if (!Prefs.ignoreOtherApps(this) && mediaPaused) resumeFromMediaPause()
+                    if (Prefs.buttonOnly(this) &&
+                        System.currentTimeMillis() > awakeUntil
+                    ) {
+                        // Trocou para "Só no botão": mic desliga na hora.
+                        stopListening()
+                        JarvisState.micStatus = "desligado (só no botão)"
+                        JarvisState.micLevel = 0f
+                        JarvisState.hearing = false
+                        JarvisState.partialHeard = ""
+                        updateMode()
+                        updateNotification(null)
+                    } else if (!Prefs.buttonOnly(this) && !mediaPaused &&
+                        !speaking && !thinking
+                    ) {
+                        JarvisState.micStatus = "ok"
+                        restartListening(400)
+                    }
                     checkOtherAppAudio()
                 }
             }
+            ACTION_LISTEN_ONCE -> {
+                // Toque no núcleo/botão (modo "Só no botão"): abre o mic
+                // por uma janela de conversa e desliga sozinho depois.
+                if (!running) startPlantao(announce = false)
+                awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
+                JarvisState.micStatus = "ok"
+                updateMode()
+                updateNotification(null)
+                main.removeCallbacks(buttonWindowRunnable)
+                main.postDelayed(buttonWindowRunnable, AWAKE_WINDOW_MS + 500)
+                if (!speaking && !thinking && !mediaPaused) restartListening(250)
+            }
+            ACTION_UPDATE_CHECK -> checkUpdate(announce = true)
+            ACTION_UPDATE_DOWNLOAD -> downloadUpdate()
             ACTION_COMMAND -> {
                 val command = intent.getStringExtra(EXTRA_COMMAND).orEmpty()
                 if (!running) startPlantao(announce = false)
@@ -166,7 +225,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         registerPlaybackCallback()
         main.removeCallbacks(mediaCheckRunnable)
         main.postDelayed(mediaCheckRunnable, MEDIA_CHECK_MS)
-        startListening()
+        if (Prefs.buttonOnly(this)) {
+            JarvisState.micStatus = "desligado (só no botão)"
+            JarvisState.mode = "BOTAO"
+        } else {
+            startListening()
+        }
+        maybeAutoCheckUpdate()
         if (announce) speak("JARVIS de plantão, senhor.")
     }
 
@@ -212,6 +277,33 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     private fun applyBeepSilence() {
         if (Prefs.silenceBeep(this)) muteBeepStreams() else restoreBeepStreams()
+    }
+
+    /**
+     * Guarda anti-apito no instante de ligar/desligar o reconhecedor:
+     * reaplica o mute dos streams do beep e muta também o toque (RING)
+     * só por um instante — em alguns aparelhos o beep sai por ele — e
+     * restaura em seguida, sem silenciar ligações durante o plantão.
+     */
+    private fun beepGuard() {
+        if (!Prefs.silenceBeep(this)) return
+        muteBeepStreams()
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (!am.isStreamMute(AudioManager.STREAM_RING)) {
+                am.adjustStreamVolume(
+                    AudioManager.STREAM_RING, AudioManager.ADJUST_MUTE, 0
+                )
+                main.postDelayed({
+                    try {
+                        if (running) am.adjustStreamVolume(
+                            AudioManager.STREAM_RING,
+                            AudioManager.ADJUST_UNMUTE, 0
+                        )
+                    } catch (_: Exception) {}
+                }, 800)
+            }
+        } catch (_: Exception) {}
     }
 
     private fun muteBeepStreams() {
@@ -260,6 +352,11 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             Intent(this, JarvisService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val talkIntent = PendingIntent.getService(
+            this, 3,
+            Intent(this, JarvisService::class.java).setAction(ACTION_LISTEN_ONCE),
+            PendingIntent.FLAG_IMMUTABLE
+        )
         val briefingIntent = PendingIntent.getService(
             this, 2,
             Intent(this, JarvisService::class.java)
@@ -270,9 +367,15 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("JARVIS de plantão")
-            .setContentText(text ?: "Chame \"JARVIS\" para falar comigo, senhor.")
+            .setContentText(
+                text ?: if (Prefs.buttonOnly(this) &&
+                    System.currentTimeMillis() > awakeUntil
+                ) "Microfone desligado. Toque em Falar, senhor."
+                else "Chame \"JARVIS\" para falar comigo, senhor."
+            )
             .setOngoing(true)
             .setContentIntent(openIntent)
+            .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Falar", talkIntent).build())
             .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Briefing", briefingIntent).build())
             .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Desligar", stopIntent).build())
             .build()
@@ -367,6 +470,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.mode = when {
                 mediaPaused -> "IGNORANDO"
                 System.currentTimeMillis() <= awakeUntil -> "ACORDADO"
+                Prefs.buttonOnly(this) -> "BOTAO"
                 else -> "SENTINELA"
             }
         }
@@ -471,6 +575,14 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     private fun startListening() {
         if (!running || speaking || thinking || listening || mediaPaused) return
+        // "Só no botão": mic totalmente desligado fora da janela do toque.
+        if (Prefs.buttonOnly(this) &&
+            System.currentTimeMillis() > awakeUntil
+        ) {
+            JarvisState.micStatus = "desligado (só no botão)"
+            updateMode()
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             JarvisState.micStatus = "reconhecedor indisponível"
             restartListening(5_000)
@@ -489,13 +601,15 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             // Janelas de silêncio maiores = menos reinícios e menos cortes:
             // ele pode pensar no meio da frase sem o JARVIS fechar a escuta.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 8000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 12000L)
         }
+        beepGuard()
         try {
             recognizer?.startListening(intent)
             listening = true
+            recognizerRestarts++
         } catch (_: Exception) {
             listening = false
             restartListening(1_500)
@@ -531,6 +645,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         main.removeCallbacks(restartRunnable)
         if (!listening) return
         listening = false
+        beepGuard()
         try { recognizer?.cancel() } catch (_: Exception) {}
     }
 
@@ -538,6 +653,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private fun restartListening(delayMs: Long) {
         listening = false
         main.removeCallbacks(restartRunnable)
+        if (Prefs.buttonOnly(this)) {
+            // Agenda o desligamento do mic ao fim da janela do toque.
+            main.removeCallbacks(buttonWindowRunnable)
+            val left = awakeUntil - System.currentTimeMillis()
+            if (left > 0) main.postDelayed(buttonWindowRunnable, left + 500)
+            if (left <= 0) return
+        }
         if (running && !speaking && !thinking && !mediaPaused) {
             main.postDelayed(restartRunnable, delayMs)
         }
@@ -554,10 +676,18 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     override fun onReadyForSpeech(params: Bundle?) { consecutiveErrors = 0 }
 
     override fun onBeginningOfSpeech() {
-        if (!speaking && !thinking) JarvisState.hearing = true
+        // Sentinela estrito: antes do chamado, nada é mostrado.
+        if (!speaking && !thinking &&
+            System.currentTimeMillis() <= awakeUntil
+        ) JarvisState.hearing = true
     }
 
     override fun onRmsChanged(rmsdB: Float) {
+        // Sentinela estrito: nível do mic só aparece depois do chamado.
+        if (System.currentTimeMillis() > awakeUntil && !speaking) {
+            JarvisState.micLevel = 0f
+            return
+        }
         // rmsdB costuma vir entre -2 (silêncio) e ~10 (fala forte).
         val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
         smoothedLevel = smoothedLevel * 0.55f + level * 0.45f
@@ -613,13 +743,19 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 JarvisState.micStatus = "sem rede para reconhecer"
                 restartListening(3_000)
             }
-            else -> { // NO_MATCH / SPEECH_TIMEOUT: silêncio normal do plantão
+            else -> { // NO_MATCH / SPEECH_TIMEOUT: silêncio normal
+                // Acordado ouvindo o ambiente: sessão longa e reinício
+                // calmo, sem ficar ligando/desligando (e apitando) a
+                // cada poucos segundos. O mute reforçado cobre o som.
+                val awake = System.currentTimeMillis() <= awakeUntil
                 if (consecutiveErrors > 10) {
                     recreateRecognizer()
                     consecutiveErrors = 0
                     restartListening(2_500)
+                } else if (awake) {
+                    restartListening(1_800L + minOf(consecutiveErrors * 300L, 2_200L))
                 } else {
-                    // Backoff suave: 600ms crescendo até ~2s.
+                    // Sentinela: backoff suave, 600ms crescendo até ~2s.
                     restartListening(600L + minOf(consecutiveErrors * 150L, 1_400L))
                 }
             }
@@ -636,20 +772,24 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // assim o comando falado logo após o nome não se perde.
         if (texts.any { containsWakeWord(it) }) {
             if (now > awakeUntil) {
-                awakeUntil = now + AWAKE_WINDOW_MS
+                awakeHardCap = now + AWAKE_WINDOW_MS + 20_000L
                 JarvisState.hearing = true
-                updateMode()
-            } else {
-                awakeUntil = now + AWAKE_WINDOW_MS
             }
+            awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
+            updateMode()
         } else if (now <= awakeUntil && texts.any { it.isNotBlank() }) {
-            // Falando ainda: renova a janela para não cortar no meio.
-            awakeUntil = now + AWAKE_WINDOW_MS
+            // Falando ainda: renova sem passar do teto — o ambiente não
+            // mantém ele acordado (e reiniciando/apitando) para sempre.
+            awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         }
-        // Painel mostra o que está sendo ouvido (só acordado/chamado).
+        // Sentinela estrito: antes do chamado, o texto parcial é
+        // descartado na hora — não vai para o painel, registro ou cérebro.
         if (now <= awakeUntil) {
             JarvisState.partialHeard =
                 texts.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        } else {
+            JarvisState.partialHeard = ""
+            JarvisState.hearing = false
         }
     }
 
@@ -702,7 +842,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         JarvisState.lastHeard = heard
         JarvisState.addLog("Você: $heard")
         val command = stripWakeWord(heard)
-        awakeUntil = now + AWAKE_WINDOW_MS
+        if (called) awakeHardCap = now + AWAKE_WINDOW_MS + 20_000L
+        awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         updateMode()
 
         if (command.isBlank()) {
@@ -713,7 +854,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     }
 
     private fun handleCommand(command: String) {
-        awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
+        val now = System.currentTimeMillis()
+        if (now > awakeUntil) awakeHardCap = now + AWAKE_WINDOW_MS + 20_000L
+        awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         when {
             command.contains("pare de ouvir") || command.contains("pode descansar") ||
                 (command.contains("desliga") && command.contains("plantao")) -> {
@@ -735,10 +878,46 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 resumeFromMediaPause()
                 speak("Escutando tudo, senhor.")
             }
+            command.contains("verificar atualizacao") ||
+                command.contains("verifica atualizacao") ||
+                command.contains("tem atualizacao") -> checkUpdate(announce = true)
+            command.contains("baixar atualizacao") ||
+                command.contains("atualizar o jarvis") ||
+                command == "atualizar" -> downloadUpdate()
+            command.contains("so no botao") || command.contains("microfone desligado") -> {
+                Prefs.setListenMode(this, "botao")
+                awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
+                main.removeCallbacks(buttonWindowRunnable)
+                main.postDelayed(buttonWindowRunnable, AWAKE_WINDOW_MS + 500)
+                speak("Microfone só no botão, senhor.")
+            }
+            command.contains("modo sentinela") || command.contains("escuta pelo nome") -> {
+                Prefs.setListenMode(this, "sentinela")
+                speak("Sentinela pelo nome, senhor.")
+            }
+            command.contains("quais aparelhos bluetooth") ||
+                command.contains("aparelhos bluetooth") ||
+                command == "bluetooth" -> bluetoothStatus()
+            command.contains("conectar bluetooth") ||
+                command.contains("liga o bluetooth") ||
+                command.contains("ligar bluetooth") -> {
+                if (!BluetoothHelper.isEnabled(this)) {
+                    BluetoothHelper.requestEnable(this)
+                    speak("Confirmando para ligar o Bluetooth, senhor.")
+                } else {
+                    BluetoothHelper.openSettings(this)
+                    speak("Bluetooth aberto, senhor. Toque no aparelho.")
+                }
+            }
+            command.contains("desconectar bluetooth") ||
+                command.contains("desliga o bluetooth") -> {
+                BluetoothHelper.openSettings(this)
+                speak("Bluetooth aberto, senhor. Toque no aparelho para desconectar.")
+            }
             command.contains("briefing") -> briefing()
             command.contains("diagnostico") -> diagnostico()
             command.contains("comandos") || command == "ajuda" ->
-                speak("Comandos: briefing, diagnóstico, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
+                speak("Comandos: briefing, diagnóstico, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -828,6 +1007,138 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
     }
 
+    // ---------- Atualização dentro do app (v6) ----------
+
+    private fun maybeAutoCheckUpdate() {
+        if (!Prefs.updateAutoCheck(this)) return
+        val last = Prefs.updateLastCheck(this)
+        if (System.currentTimeMillis() - last < 24 * 60 * 60 * 1000L) return
+        checkUpdate(announce = false)
+    }
+
+    private fun checkUpdate(announce: Boolean) {
+        Updater.check(this) { result ->
+            main.post {
+                when (result) {
+                    is Updater.CheckResult.Available -> {
+                        JarvisState.addLog(
+                            "Atualização ${result.info.versionName} disponível"
+                        )
+                        notifyUpdateAvailable(result.info)
+                        speak(
+                            "Versão ${result.info.versionName} disponível, senhor." +
+                                if (result.info.apkUrl.isBlank())
+                                    " Peça o link à Gi ou cole no painel."
+                                else " Diga baixar atualização."
+                        )
+                    }
+                    is Updater.CheckResult.UpToDate ->
+                        if (announce) speak("Já está atualizado, senhor.")
+                    is Updater.CheckResult.Failed ->
+                        if (announce) speak("Não consegui verificar agora, senhor.")
+                }
+            }
+        }
+    }
+
+    private fun downloadUpdate() {
+        if (Prefs.updateApkUrl(this).isBlank()) {
+            // Sem link no update.json: verifica de novo antes de desistir.
+            Updater.check(this) { result ->
+                main.post {
+                    if (result is Updater.CheckResult.Available &&
+                        result.info.apkUrl.isNotBlank()
+                    ) {
+                        startUpdateDownload()
+                    } else {
+                        speak("Sem link de download ainda, senhor. Peça à Gi ou cole no painel.")
+                    }
+                }
+            }
+            return
+        }
+        startUpdateDownload()
+    }
+
+    private fun startUpdateDownload() {
+        speak("Baixando atualização, senhor.")
+        Updater.downloadAndInstall(this) { ok, message ->
+            main.post {
+                if (ok) {
+                    JarvisState.addLog("Atualização baixada")
+                    speak("Atualização baixada, senhor. Toque para instalar.")
+                } else {
+                    speak("Falha no download, senhor.")
+                    JarvisState.addLog("Download da atualização falhou: $message")
+                }
+            }
+        }
+    }
+
+    private fun notifyUpdateAvailable(info: Updater.UpdateInfo) {
+        try {
+            val channel = NotificationChannel(
+                "jarvis_atualizacao", "Atualizações do JARVIS",
+                NotificationManager.IMPORTANCE_DEFAULT
+            )
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .createNotificationChannel(channel)
+            val openIntent = PendingIntent.getActivity(
+                this, 10, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            val downloadIntent = PendingIntent.getService(
+                this, 11,
+                Intent(this, JarvisService::class.java)
+                    .setAction(ACTION_UPDATE_DOWNLOAD),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = Notification.Builder(this, "jarvis_atualizacao")
+                .setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle("JARVIS ${info.versionName} disponível")
+                .setContentText(
+                    if (info.notes.isNotBlank()) info.notes
+                    else "Toque para abrir o painel, senhor."
+                )
+                .setContentIntent(openIntent)
+                .setAutoCancel(true)
+            if (info.apkUrl.isNotBlank()) {
+                builder.addAction(
+                    Notification.Action.Builder(
+                        null as android.graphics.drawable.Icon?,
+                        "Baixar e instalar", downloadIntent
+                    ).build()
+                )
+            }
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(2, builder.build())
+        } catch (_: Exception) { /* notificação é bônus, não trava nada */ }
+    }
+
+    private fun bluetoothStatus() {
+        BluetoothHelper.refreshConnected(this)
+        if (!BluetoothHelper.hasPermission(this)) {
+            speak("Falta permissão de Bluetooth no painel, senhor.")
+            return
+        }
+        if (!BluetoothHelper.isEnabled(this)) {
+            speak("Bluetooth desligado, senhor.")
+            return
+        }
+        val devices = BluetoothHelper.pairedDevices(this)
+        if (devices.isEmpty()) {
+            speak("Nenhum aparelho pareado, senhor.")
+            return
+        }
+        val connected = devices.filter { it.connected }
+        speak(
+            if (connected.isNotEmpty())
+                "Conectado: " + connected.joinToString(", ") { it.name } + ", senhor."
+            else "Pareados: " + devices.take(5).joinToString(", ") { it.name } +
+                ". Nenhum conectado, senhor."
+        )
+    }
+
     // ---------- Briefing / diagnóstico / clima ----------
 
     private fun greeting(): String {
@@ -861,7 +1172,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val mic = if (SpeechRecognizer.isRecognitionAvailable(this)) "microfone ok (${JarvisState.micEngine})" else "microfone indisponível"
         val bateria = if (level >= 0) "bateria $level%" else "bateria ilegível"
         val midia = if (mediaPaused) ", escuta pausada por outro aplicativo" else ""
-        speak("Diagnóstico concluído: $mic, cérebro online, $bateria$midia, senhor.")
+        speak("Diagnóstico concluído: $mic, cérebro online, $bateria$midia, $recognizerRestarts reinícios de escuta, senhor.")
     }
 
     private fun clima() {

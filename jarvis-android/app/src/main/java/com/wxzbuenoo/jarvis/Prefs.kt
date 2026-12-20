@@ -122,4 +122,56 @@ object Prefs {
     fun wasRunning(ctx: Context): Boolean = prefs(ctx).getBoolean("was_running", false)
     fun setWasRunning(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("was_running", value).apply()
+
+    // ---------- Privacidade da escuta (v6) ----------
+
+    /**
+     * "sentinela" (padrão): escuta só procurando o nome "JARVIS"; antes do
+     * chamado nada é processado, guardado ou mostrado.
+     * "botao": microfone totalmente desligado até tocar no núcleo/botão.
+     */
+    fun listenMode(ctx: Context): String =
+        prefs(ctx).getString("listen_mode", "sentinela") ?: "sentinela"
+    fun setListenMode(ctx: Context, mode: String) =
+        prefs(ctx).edit()
+            .putString("listen_mode", if (mode == "botao") "botao" else "sentinela")
+            .apply()
+    fun buttonOnly(ctx: Context): Boolean = listenMode(ctx) == "botao"
+
+    // ---------- Atualização dentro do app (v6) ----------
+
+    fun updateManifestUrl(ctx: Context): String =
+        prefs(ctx).getString("update_manifest_url", Updater.DEFAULT_MANIFEST_URL)
+            ?: Updater.DEFAULT_MANIFEST_URL
+    fun setUpdateManifestUrl(ctx: Context, url: String) =
+        prefs(ctx).edit().putString("update_manifest_url", url.trim()).apply()
+
+    /** Verificação automática (1x por dia) ligada por padrão. */
+    fun updateAutoCheck(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("update_auto_check", true)
+    fun setUpdateAutoCheck(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("update_auto_check", value).apply()
+
+    fun updateLastCheck(ctx: Context): Long =
+        prefs(ctx).getLong("update_last_check", 0L)
+    fun setUpdateLastCheck(ctx: Context, at: Long) =
+        prefs(ctx).edit().putLong("update_last_check", at).apply()
+
+    fun updateAvailableCode(ctx: Context): Int =
+        prefs(ctx).getInt("update_available_code", 0)
+    fun updateAvailableName(ctx: Context): String =
+        prefs(ctx).getString("update_available_name", "") ?: ""
+    fun updateApkUrl(ctx: Context): String =
+        prefs(ctx).getString("update_apk_url", "") ?: ""
+    fun updateSha256(ctx: Context): String =
+        prefs(ctx).getString("update_sha256", "") ?: ""
+
+    fun setUpdateAvailable(
+        ctx: Context, code: Int, name: String, apkUrl: String, sha256: String
+    ) = prefs(ctx).edit()
+        .putInt("update_available_code", code)
+        .putString("update_available_name", name)
+        .putString("update_apk_url", apkUrl)
+        .putString("update_sha256", sha256)
+        .apply()
 }

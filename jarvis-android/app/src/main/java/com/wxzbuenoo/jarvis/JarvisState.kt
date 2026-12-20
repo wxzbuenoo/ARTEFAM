@@ -33,6 +33,13 @@ object JarvisState {
     /** Motor de reconhecimento em uso: "no aparelho" ou "Google". */
     @Volatile var micEngine: String = "—"
 
+    // ---------- Atualização dentro do app (v6) ----------
+    @Volatile var updateStatus: String = "não verificado ainda"
+    /** Nome da versão nova disponível, ou "" se nenhuma. */
+    @Volatile var updateAvailable: String = ""
+    /** Progresso do download 0..100, ou -1 sem download em andamento. */
+    @Volatile var updateProgress: Int = -1
+
     val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val protocols: MutableList<Protocol> = Collections.synchronizedList(mutableListOf())
 

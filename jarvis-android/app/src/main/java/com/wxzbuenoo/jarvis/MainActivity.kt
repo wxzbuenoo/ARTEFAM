@@ -28,12 +28,14 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 
 /**
- * Painel de controle do JARVIS (HUD v5): fundo com grade e brilho, núcleo
+ * Painel de controle do JARVIS (HUD v6): fundo com grade e brilho, núcleo
  * animado maior reagindo ao estado e ao nível do microfone, medidor de mic
  * ao vivo, telemetria, protocolos, memória, anotações, ajustes de voz,
  * tema armadura, modo econômico, silenciar apito e plantão no boot.
@@ -61,6 +63,15 @@ class MainActivity : Activity() {
     private lateinit var bootSwitch: Switch
     private lateinit var beepSwitch: Switch
     private lateinit var ignoreAppsSwitch: Switch
+    private lateinit var updateText: TextView
+    private lateinit var updateProgressBar: ProgressBar
+    private lateinit var updateUrlField: EditText
+    private lateinit var apkUrlField: EditText
+    private lateinit var updateAutoSwitch: Switch
+    private lateinit var sentinelButton: Button
+    private lateinit var buttonOnlyButton: Button
+    private lateinit var bluetoothText: TextView
+    private lateinit var bluetoothDevicesBox: LinearLayout
     private lateinit var rootLayout: LinearLayout
     private val panels = mutableListOf<LinearLayout>()
     private val labels = mutableListOf<TextView>()
@@ -178,7 +189,11 @@ class MainActivity : Activity() {
 
         core = CoreView(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(232), dp(232))
-            contentDescription = "Núcleo do JARVIS"
+            contentDescription = "Núcleo do JARVIS — toque para falar"
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                talkNow()
+            }
         }
         rootLayout.addView(core)
 
@@ -275,6 +290,145 @@ class MainActivity : Activity() {
         }
         rootLayout.addView(toggleButton)
         refreshToggleBackground()
+
+        // Privacidade da escuta (v6): sentinela estrito ou só no botão.
+        val privacyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        privacyBox.addView(valueText(13f).apply {
+            text = "Para acordar pelo nome, o celular precisa escutar só a " +
+                "palavra “JARVIS” (igual “Ok Google”). Enquanto você não " +
+                "chamar, nada do que for ouvido é processado, guardado ou " +
+                "mostrado. Se preferir, o microfone fica totalmente " +
+                "desligado e só liga quando você tocar no núcleo."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        val privacyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        sentinelButton = quickButton("SENTINELA (PELO NOME)", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                setListenMode("sentinela")
+            }
+        }
+        buttonOnlyButton = quickButton("SÓ NO BOTÃO", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                setListenMode("botao")
+            }
+        }
+        privacyRow.addView(sentinelButton)
+        privacyRow.addView(buttonOnlyButton)
+        privacyBox.addView(privacyRow)
+        val talkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        talkRow.addView(quickButton("FALAR AGORA", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                talkNow()
+            }
+        })
+        privacyBox.addView(talkRow)
+        rootLayout.addView(panel("PRIVACIDADE DA ESCUTA", privacyBox))
+
+        // Atualização dentro do app (v6)
+        val updateBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        updateText = valueText(14f)
+        updateBox.addView(updateText)
+        updateProgressBar = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            max = 100
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(10)
+            ).apply { topMargin = dp(8) }
+        }
+        updateBox.addView(updateProgressBar)
+        val updateRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        updateRow.addView(quickButton("VERIFICAR ATUALIZAÇÃO", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                checkUpdateFromPanel()
+            }
+        })
+        updateRow.addView(quickButton("BAIXAR E INSTALAR", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                downloadUpdateFromPanel()
+            }
+        })
+        updateBox.addView(updateRow)
+        updateAutoSwitch = toggleRow(
+            "Verificar sozinho 1x por dia", Prefs.updateAutoCheck(this)
+        ) { value -> Prefs.setUpdateAutoCheck(this, value) }
+        updateBox.addView(updateAutoSwitch)
+        updateBox.addView(valueText(12f).apply {
+            text = "Endereço do arquivo de versão (update.json):"
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        updateUrlField = EditText(this).apply {
+            setText(Prefs.updateManifestUrl(this@MainActivity))
+            textSize = 12f
+            setTextColor(Color.parseColor("#e8f8ff"))
+            setHintTextColor(Color.parseColor("#4d7d99"))
+            hint = Updater.DEFAULT_MANIFEST_URL
+            isSingleLine = false
+        }
+        updateBox.addView(updateUrlField)
+        updateBox.addView(valueText(12f).apply {
+            text = "Link do APK novo (só se a Gi mandar um link direto):"
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        apkUrlField = EditText(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor("#e8f8ff"))
+            setHintTextColor(Color.parseColor("#4d7d99"))
+            hint = "cole aqui o link .apk que a Gi mandar"
+            isSingleLine = false
+        }
+        updateBox.addView(apkUrlField)
+        updateBox.addView(valueText(12f).apply {
+            text = "Instalar sempre precisa do seu toque de confirmação: " +
+                "o Android não deixa nenhum app se instalar sozinho."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        rootLayout.addView(panel("ATUALIZAÇÃO", updateBox))
+
+        // Bluetooth (v6): estado, pareados e conectados.
+        val bluetoothBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bluetoothText = valueText(14f)
+        bluetoothBox.addView(bluetoothText)
+        bluetoothDevicesBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        bluetoothBox.addView(bluetoothDevicesBox)
+        val bluetoothRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bluetoothRow.addView(quickButton("ABRIR BLUETOOTH", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                if (!BluetoothHelper.hasPermission(this@MainActivity)) {
+                    requestBluetoothPermission()
+                } else if (!BluetoothHelper.isEnabled(this@MainActivity)) {
+                    BluetoothHelper.requestEnable(this@MainActivity)
+                } else {
+                    BluetoothHelper.openSettings(this@MainActivity)
+                }
+            }
+        })
+        bluetoothRow.addView(quickButton("ATUALIZAR LISTA", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                if (!BluetoothHelper.hasPermission(this@MainActivity)) {
+                    requestBluetoothPermission()
+                }
+                BluetoothHelper.refreshConnected(this@MainActivity)
+                refreshUi()
+            }
+        })
+        bluetoothBox.addView(bluetoothRow)
+        bluetoothBox.addView(valueText(12f).apply {
+            text = "Toque num aparelho para conectar/desconectar na tela " +
+                "do Android: o sistema não deixa outro app fazer isso direto."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        rootLayout.addView(panel("BLUETOOTH", bluetoothBox))
 
         memoryText = valueText(14f)
         rootLayout.addView(panel("MEMÓRIA E ANOTAÇÕES", memoryText))
@@ -379,7 +533,7 @@ class MainActivity : Activity() {
         })
 
         rootLayout.addView(TextView(this).apply {
-            text = "JARVIS v5.0 — de plantão pelo senhor"
+            text = "JARVIS v${Updater.currentVersionName(this@MainActivity)} — de plantão pelo senhor"
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#4d7d99"))
@@ -432,6 +586,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        BluetoothHelper.refreshConnected(this)
         main.removeCallbacks(pollRunnable)
         main.post(pollRunnable)
     }
@@ -474,6 +629,7 @@ class MainActivity : Activity() {
             "FALANDO" -> "● FALANDO"
             "PENSANDO" -> "● PENSANDO"
             "IGNORANDO" -> "◐ IGNORANDO — outro app tocando"
+            "BOTAO" -> "○ MICROFONE DESLIGADO — toque no núcleo para falar"
             else -> "○ DESLIGADO"
         }
         core.mode = mode
@@ -490,12 +646,16 @@ class MainActivity : Activity() {
             mode == "FALANDO" -> "MICROFONE — PAUSADO (FALANDO)"
             mode == "PENSANDO" -> "MICROFONE — PAUSADO (PENSANDO)"
             mode == "IGNORANDO" -> "MICROFONE — PAUSADO (OUTRO APP TOCANDO)"
-            else -> "MICROFONE — DE PLANTÃO"
+            mode == "BOTAO" -> "MICROFONE — DESLIGADO (SÓ NO BOTÃO)"
+            else -> "MICROFONE — SÓ PROCURANDO O NOME"
         }
         partialText.text = when {
             JarvisState.partialHeard.isNotBlank() -> "“${JarvisState.partialHeard}”"
             mode == "IGNORANDO" -> "não estou ouvindo o vídeo, senhor"
-            running && mode == "SENTINELA" -> "chame “JARVIS” para falar comigo"
+            running && mode == "SENTINELA" ->
+                "só estou procurando o nome “JARVIS” — nada é guardado"
+            running && mode == "BOTAO" -> "toque no núcleo para falar"
+            !running -> "ligue o plantão para falar comigo"
             else -> ""
         }
         toggleButton.text = if (running) "DESLIGAR PLANTÃO" else "LIGAR PLANTÃO"
@@ -542,6 +702,59 @@ class MainActivity : Activity() {
             if (notes.isNotEmpty()) append("\n" + notes.takeLast(4).joinToString("\n") { "• $it" })
         }
 
+        val lastCheck = Prefs.updateLastCheck(this)
+        val lastCheckText = if (lastCheck == 0L) "nunca"
+        else java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "BR"))
+            .format(java.util.Date(lastCheck))
+        updateText.text = buildString {
+            append("Versão instalada: ${Updater.currentVersionName(this@MainActivity)}\n")
+            append("Estado: ${JarvisState.updateStatus}\n")
+            append("Última verificação: $lastCheckText")
+            if (JarvisState.updateAvailable.isNotBlank()) {
+                append("\nVersão nova: ${JarvisState.updateAvailable}")
+            }
+        }
+        val progress = JarvisState.updateProgress
+        updateProgressBar.visibility =
+            if (progress in 0..100 && Updater.downloading) View.VISIBLE else View.GONE
+        if (progress in 0..100) updateProgressBar.progress = progress
+        val sentinel = !Prefs.buttonOnly(this)
+        sentinelButton.alpha = if (sentinel) 1f else 0.45f
+        buttonOnlyButton.alpha = if (sentinel) 0.45f else 1f
+
+        bluetoothText.text = "Estado: " + BluetoothHelper.statusText(this)
+        val devices = BluetoothHelper.pairedDevices(this)
+        val signature = devices.joinToString("|") { it.address + it.connected }
+        if (bluetoothDevicesBox.tag != signature) {
+            bluetoothDevicesBox.tag = signature
+            bluetoothDevicesBox.removeAllViews()
+            if (devices.isEmpty()) {
+                bluetoothDevicesBox.addView(valueText(13f).apply {
+                    text = if (BluetoothHelper.hasPermission(this@MainActivity))
+                        "nenhum aparelho pareado" else "toque em Abrir Bluetooth para permitir"
+                    setTextColor(Color.parseColor("#8fc3de"))
+                })
+            }
+            devices.forEach { device ->
+                bluetoothDevicesBox.addView(Button(this).apply {
+                    text = (if (device.connected) "● " else "○ ") + device.name +
+                        if (device.connected) " — conectado" else ""
+                    textSize = 14f
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setTextColor(Color.parseColor("#e8f8ff"))
+                    background = buttonBackground()
+                    stateListAnimator = null
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
+                    ).apply { topMargin = dp(7) }
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        BluetoothHelper.openSettings(this@MainActivity)
+                    }
+                })
+            }
+        }
+
         val entries = synchronized(JarvisState.log) { JarvisState.log.toList() }
         logText.text = if (entries.isEmpty()) "sem interações ainda" else entries.joinToString("\n")
     }
@@ -559,6 +772,49 @@ class MainActivity : Activity() {
             muted.forEach { am.adjustStreamVolume(it, AudioManager.ADJUST_UNMUTE, 0) }
         } catch (_: Exception) {}
         Prefs.setMutedStreams(this, emptySet())
+    }
+
+    private fun setListenMode(mode: String) {
+        Prefs.setListenMode(this, mode)
+        if (JarvisService.running) {
+            startService(
+                Intent(this, JarvisService::class.java)
+                    .setAction(JarvisService.ACTION_REFRESH_SETTINGS)
+            )
+        }
+        refreshUi()
+    }
+
+    /** Toque no núcleo: abre o microfone por uma janela de conversa. */
+    private fun talkNow() {
+        if (!hasMicPermission()) {
+            requestPermissionsIfNeeded()
+            modeText.text = "PERMITA O MICROFONE, SENHOR"
+            return
+        }
+        startForegroundService(
+            Intent(this, JarvisService::class.java)
+                .setAction(JarvisService.ACTION_LISTEN_ONCE)
+        )
+    }
+
+    private fun checkUpdateFromPanel() {
+        Prefs.setUpdateManifestUrl(
+            this, updateUrlField.text.toString().trim()
+                .ifBlank { Updater.DEFAULT_MANIFEST_URL }
+        )
+        JarvisState.updateStatus = "verificando…"
+        refreshUi()
+        Updater.check(this) { runOnUiThread { refreshUi() } }
+    }
+
+    private fun downloadUpdateFromPanel() {
+        val pasted = apkUrlField.text.toString().trim()
+        JarvisState.updateStatus = "baixando atualização…"
+        refreshUi()
+        Updater.downloadAndInstall(this, pasted) { _, _ ->
+            runOnUiThread { refreshUi() }
+        }
     }
 
     private fun sendCommand(command: String) {
@@ -599,6 +855,15 @@ class MainActivity : Activity() {
     private fun hasMicPermission(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
+
+    private fun requestBluetoothPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
+        }
+    }
 
     private fun requestPermissionsIfNeeded() {
         val needed = mutableListOf<String>()
