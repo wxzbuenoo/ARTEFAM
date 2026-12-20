@@ -85,13 +85,31 @@ function answer(raw){
 document.getElementById('hello').onclick=()=>speak('Boa noite, senhor. JARVIS online e pronto para o trabalho.');
 document.getElementById('send').onclick=()=>{const v=document.getElementById('text').value.trim();if(v)answer(v);};
 document.getElementById('text').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('send').click();});
-document.getElementById('mic').onclick=()=>{
+if('speechSynthesis' in window){speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();}
+document.getElementById('mic').onclick=async()=>{
   const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!Rec) return speak('Senhor, este navegador não liberou reconhecimento de voz. Use o Chrome ou escreva o comando abaixo.');
+  if(!window.isSecureContext){
+    statusEl.textContent='Senhor, o microfone só funciona em página segura (HTTPS). Abrindo o arquivo direto do celular, o Chrome bloqueia a permissão. Use a versão hospedada do JARVIS.';
+    return;
+  }
+  try{
+    statusEl.textContent='Pedindo permissão do microfone, senhor... Toque em Permitir.';
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    stream.getTracks().forEach(t=>t.stop());
+  }catch(e){
+    statusEl.textContent='Permissão do microfone negada, senhor. No Chrome: toque no cadeado ou nos três pontos, Configurações do site, Microfone, Permitir. Depois volte e tente de novo.';
+    return;
+  }
   const r=new Rec(); r.lang='pt-BR'; r.interimResults=false;
   statusEl.textContent='Ouvindo, senhor...';
   r.onresult=e=>answer(e.results[0][0].transcript);
-  r.onerror=()=>speak('Não consegui ouvir, senhor. Verifique a permissão do microfone e tente novamente.');
+  r.onerror=e=>{
+    if(e.error==='not-allowed'||e.error==='service-not-allowed')
+      statusEl.textContent='O Chrome bloqueou o microfone, senhor. Libere em Configurações do site, Microfone, Permitir, e tente de novo.';
+    else if(e.error==='no-speech') speak('Não ouvi nada, senhor. Tente falar um pouco mais perto do celular.');
+    else speak('Não consegui ouvir, senhor. Tente novamente.');
+  };
   r.start();
 };
 </script>
