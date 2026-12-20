@@ -29,14 +29,17 @@ import javax.net.ssl.SSLSocketFactory
  *  2. Google Translate TTS (voz natural pt-BR, também sem chave).
  *  3. Quem chama cai para o TTS do aparelho (sem internet/falha).
  *
- * v13: o Edge passou a recusar versões antigas do cliente
- * (Sec-MS-GEC-Version fixo em 130 quebrava a voz neural): versão e
- * User-Agent atualizados juntos, cookie muid, timeout curto e
- * disjuntor — após falhas seguidas o Edge é pulado por 45 min e a
- * frase vai direto para o Google/aparelho, sem travar a escuta.
- * O cache guarda a FONTE REAL na chave: áudio do Google nunca é
- * gravado na chave do Edge (antes uma falha do Edge envenenava o
- * cache com a voz errada para sempre).
+ * v22 CAUSA ACHADA E PROVADA: em out/2026 a Microsoft migrou o
+ * Read Aloud para o handshake v2 (api.msedgeservices.com, token
+ * Sec-MS-GEC "<16hex>-<64hex>") e o endpoint antigo passou a
+ * responder 403. Resultado no aparelho do Lucas: a voz neural
+ * masculina nunca falava; caía para a voz do Google (feminina,
+ * desacelerada) ou para o robô do aparelho — "a voz não está boa".
+ * Testado daqui em 20/12/2026: v1 = 403, v2 = 101 + mp3 do
+ * Antônio. Agora o cliente fala o protocolo v2 de verdade.
+ * Bônus da causa: o cache do Google era devolvido ANTES de tentar
+ * o neural, então frase uma vez caída no Google ficava no Google
+ * para sempre. Cache novo (chave v22) e Google só depois do neural.
  *
  * Só o texto da frase falada sai do aparelho, para o serviço de voz.
  * Frases repetidas ficam em cache local (mp3), então confirmações
@@ -48,7 +51,7 @@ object CloudVoice {
 
     /** Vozes da nuvem oferecidas no seletor do painel. */
     val CLOUD_VOICES = listOf(
-        VoiceOption("cloud:antonio", "Antônio — masculina neural (padrão JARVIS)", "pt-BR-AntonioNeural"),
+        VoiceOption("cloud:antonio", "Antônio — voz JARVIS neural (masculina)", "pt-BR-AntonioNeural"),
         VoiceOption("cloud:francisca", "Francisca — feminina neural", "pt-BR-FranciscaNeural"),
         // v13: pt-BR-ThalitaMultilingualNeural não existe no serviço e
         // foi removida do seletor (quem tinha ela salva cai no Antônio).
@@ -67,7 +70,9 @@ object CloudVoice {
     val COMMON_PHRASES = listOf(
         "Pois não, senhor.", "Às suas ordens, senhor.", "Feito, senhor.",
         "JARVIS de plantão, senhor.", PREVIEW_TEXT,
-        "Como desejar, senhor.", "Guardado, senhor."
+        "Como desejar, senhor.", "Guardado, senhor.",
+        "Todos os sistemas online, senhor.", "Entendido, senhor.",
+        "Não consegui agora, senhor."
     )
 
     fun prefetchCommon(ctx: Context, voiceId: String) {
@@ -81,7 +86,7 @@ object CloudVoice {
     fun labelFor(id: String): String =
         CLOUD_VOICES.firstOrNull { it.id == id }?.label
             ?: if (id.startsWith("device:")) "Aparelho — ${id.removePrefix("device:")}"
-            else "Antônio — masculina neural (padrão JARVIS)"
+            else "Antônio — voz JARVIS neural (masculina)"
 
     // v13: disjuntor do Edge — falhou seguido, pula por um tempo.
     @Volatile private var edgeFailures = 0
@@ -99,7 +104,7 @@ object CloudVoice {
     private fun cacheFile(ctx: Context, source: String, voiceId: String, text: String): File {
         val dir = File(ctx.cacheDir, "cloudvoice").apply { mkdirs() }
         val hash = MessageDigest.getInstance("SHA-256")
-            .digest("v15lento|$source|$voiceId|$text".toByteArray(Charsets.UTF_8))
+            .digest("v22jarvis|$source|$voiceId|$text".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return File(dir, "$hash.mp3")
     }
@@ -146,13 +151,11 @@ object CloudVoice {
             }
         }
         val googleCache = cacheFile(ctx, "google", "cloud:google", clean)
-        readCache(googleCache)?.let {
-            lastSource = "nuvem Google (cache no aparelho)"
-            return it
-        }
-        // Frase comum embutida: natural na hora, sem rede.
+        // v22: cache do Google NUNCA antes do neural (era isso que
+        // prendia a voz errada). Só frase embutida, que agora é o
+        // próprio Antônio neural, fala antes da rede.
         embeddedFile(ctx, clean)?.let {
-            lastSource = "voz natural embutida no app"
+            lastSource = "voz JARVIS neural embutida no app"
             return it
         }
 
@@ -177,11 +180,11 @@ object CloudVoice {
         }.apply { isDaemon = true; start() }
 
         // Espera curta pelo Edge neural; Google corre em paralelo.
-        edgeThread?.join(2_500L)
+        edgeThread?.join(3_500L)
         val edgeBytes = edgeResult.get()
         if (edgeBytes != null && edgeBytes.size > 1000 && edgeCache != null) {
             edgeFailures = 0
-            lastSource = "nuvem neural (${option.label.substringBefore(" —")})"
+            lastSource = "voz JARVIS neural (${option.label.substringBefore(" —")})"
             return writeCache(edgeCache, edgeBytes)
         }
         if (edgeAllowed && edgeThread?.isAlive == false) {
@@ -190,6 +193,11 @@ object CloudVoice {
                 edgeBlockedUntil = System.currentTimeMillis() + EDGE_BLOCK_MS
                 edgeFailures = 0
             }
+        }
+        // Neural falhou: aí sim o cache do Google pode falar.
+        readCache(googleCache)?.let {
+            lastSource = "nuvem Google (cache no aparelho)"
+            return it
         }
         googleThread.join(6_000L)
         val googleBytes = googleResult.get()
@@ -202,7 +210,7 @@ object CloudVoice {
         val lateEdge = edgeResult.get()
         if (lateEdge != null && lateEdge.size > 1000 && edgeCache != null) {
             edgeFailures = 0
-            lastSource = "nuvem neural (${option.label.substringBefore(" —")})"
+            lastSource = "voz JARVIS neural (${option.label.substringBefore(" —")})"
             return writeCache(edgeCache, lateEdge)
         }
         return null
@@ -291,25 +299,110 @@ object CloudVoice {
 
     private const val EDGE_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
 
+    // v22: token Sec-MS-GEC v2 ("<16hex CS64>-<64hex SHA-256>"),
+    // protocolo atual do Edge Read Aloud. O v1 (SHA-256 puro no
+    // endpoint antigo) recebe 403 desde out/2026 — provado daqui.
+    private val CS64_COEF = arrayOf(
+        intArrayOf(0xE82E91B1.toInt(), 0xB32700D0.toInt()),
+        intArrayOf(0x44DE24C6, 0x88DFF51D.toInt()),
+        intArrayOf(0x3BEB65BC, 0x29514038),
+        intArrayOf(0xC89C5933.toInt(), 0xB328CBDF.toInt()),
+        intArrayOf(0x8D1EC211.toInt(), 0xD405B4D5.toInt()),
+        intArrayOf(0x314EF5D5, 0x26E55F3C),
+        intArrayOf(0xE92491B1.toInt(), 0x607801C6),
+        intArrayOf(0xF0A5B9D5.toInt(), 0x82B2C1FB.toInt()),
+        intArrayOf(0x06064CF3, 0xFA51A3DA.toInt()),
+        intArrayOf(0xDA79FA60.toInt(), 0x207CC464),
+        intArrayOf(0xBED20560.toInt(), 0x3C3C74F3),
+        intArrayOf(0x89F9C9F8.toInt(), 0xD2D14B61.toInt()),
+        intArrayOf(0x35FA38C6, 0xBB04A2C1.toInt()),
+        intArrayOf(0xCB49E3C6.toInt(), 0xC5626167.toInt())
+    )
+
+    private fun rol16(x: Int): Int = (x shl 16) or (x ushr 16)
+
+    private fun le32(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8) or
+            ((b[off + 2].toInt() and 0xFF) shl 16) or
+            ((b[off + 3].toInt() and 0xFF) shl 24)
+
+    private fun cs64Digest(data: ByteArray, sha: ByteArray): ByteArray {
+        val keyA = le32(sha, 0) or 1
+        val keyB = le32(sha, 4) or 1
+        val factors = intArrayOf(keyA * 0x82893933.toInt(), keyB * 0x82893933.toInt())
+        val terms = ArrayList<Int>()
+        val offsets = ArrayList<Int>()
+        CS64_COEF.forEachIndexed { i, c ->
+            terms.add(c[0] * factors[i % 2]); offsets.add(c[1])
+        }
+        val padded = ByteArray(((data.size + 1 + 7) / 8) * 8)
+        System.arraycopy(data, 0, padded, 1, data.size)
+        for (i in 0 until padded.size / 4) {
+            val word = le32(padded, i * 4)
+            var term = word * (if (i % 2 == 0) keyA else keyB)
+            var offset = rol16(word) *
+                (if (i % 2 == 0) 0xEF0569FB.toInt() else 0xC31713DB.toInt())
+            if (i == 0) {
+                term += 0xF2F90B1A.toInt() * factors[0]
+                offset += 0x0B1A0000
+            }
+            terms.add(term); offsets.add(offset)
+        }
+        var swapAcc = 0; var swapLast = 0; var state = 0; var acc = 0
+        var i = 0
+        while (i < terms.size) {
+            val x = terms[i]; val y = terms[i + 1]
+            var t = rol16(offsets[i] + x)
+            var q = t * 0x76F50F34
+            swapAcc += rol16(q) * 0xC3EFEA97.toInt() + q
+            t = rol16(offsets[i + 1] + y)
+            q = t * 0x1881CE3C
+            swapLast = rol16(q) * 0x35BD1EC9 + q
+            swapAcc += swapLast
+            state = state * keyA + x
+            for (k in intArrayOf(0xCF98B111.toInt(), 0x87085B9F.toInt(),
+                0x12CEB96D, 0x257E1D83)) state = rol16(state) * k
+            acc += state
+            t = state * keyB + y
+            t = rol16(t) * 0xA27416F5.toInt()
+            t = rol16(t) * 0xD38396FF.toInt()
+            state = rol16(rol16(t) * 0x7C932B89) * 0xBFA49F69.toInt()
+            acc += state
+            i += 2
+        }
+        val out = ByteArray(8)
+        fun put32(v: Int, off: Int) {
+            out[off] = v.toByte(); out[off + 1] = (v shr 8).toByte()
+            out[off + 2] = (v shr 16).toByte(); out[off + 3] = (v shr 24).toByte()
+        }
+        put32(swapLast xor state, 0); put32(swapAcc xor acc, 4)
+        return out
+    }
+
+    private fun secMsGecV2(): String {
+        val epoch = System.currentTimeMillis() / 1000 + 11644473600L
+        val ticks = (epoch - epoch % 300L) * 10_000_000L
+        val data = "$ticks$EDGE_TOKEN".toByteArray(Charsets.US_ASCII)
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update("Copyright (C) Microsoft Corporation. All rights reserved."
+            .toByteArray(Charsets.US_ASCII))
+        val sha = md.digest(data)
+        val cs = cs64Digest(data, sha).joinToString("") { "%02X".format(it) }
+        val hex = sha.joinToString("") { "%02X".format(it) }
+        return "$cs-$hex"
+    }
+
     private fun edgeTts(voice: String, text: String): ByteArray? {
-        // Token de segurança que o próprio Edge gera (não é conta nem
-        // chave do Lucas): SHA-256 do relógio Windows arredondado.
-        val ticks = ((System.currentTimeMillis() / 1000 + 11644473600L) * 10_000_000L)
-        val rounded = ticks - (ticks % 3_000_000_000L)
-        val gec = MessageDigest.getInstance("SHA-256")
-            .digest("$rounded$EDGE_TOKEN".toByteArray(Charsets.US_ASCII))
-            .joinToString("") { "%02X".format(it) }
-        val path = "/consumer/speech/synthesize/readaloud/edge/v1" +
-            "?TrustedClientToken=$EDGE_TOKEN&Sec-MS-GEC=$gec" +
-            // v13: versão atual do cliente Edge (130 era recusada);
-            // User-Agent abaixo acompanha a MESMA versão.
-            "&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=${uuidNoDash()}"
+        val path = "/tts/cognitiveservices/websocket/v1" +
+            "?Ocp-Apim-Subscription-Key=$EDGE_TOKEN" +
+            "&Sec-MS-GEC=${secMsGecV2()}" +
+            "&Sec-MS-GEC-Version=2-143.0.3650.75"
         val plain = java.net.Socket()
         plain.connect(
-            java.net.InetSocketAddress("speech.platform.bing.com", 443), 4_000
+            java.net.InetSocketAddress("api.msedgeservices.com", 443), 4_000
         )
         val socket = ((SSLSocketFactory.getDefault() as SSLSocketFactory)
-            .createSocket(plain, "speech.platform.bing.com", 443, true)
+            .createSocket(plain, "api.msedgeservices.com", 443, true)
             as javax.net.ssl.SSLSocket)
         socket.soTimeout = 4_000
         val deadline = System.currentTimeMillis() + 5_000L
@@ -321,14 +414,14 @@ object CloudVoice {
                 android.util.Base64.NO_WRAP
             )
             val handshake = "GET $path HTTP/1.1\r\n" +
-                "Host: speech.platform.bing.com\r\n" +
+                "Host: api.msedgeservices.com\r\n" +
                 "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
                 "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n" +
                 "Origin: chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold\r\n" +
                 "Cookie: muid=$muid\r\n" +
                 "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 " +
-                "Safari/537.36 Edg/143.0.3650.75\r\n\r\n"
+                "Safari/537.36 Edg/143.0.0.0\r\n\r\n"
             out.write(handshake.toByteArray(Charsets.US_ASCII)); out.flush()
             // Lê o cabeçalho da resposta até a linha em branco.
             val header = StringBuilder()
@@ -358,7 +451,7 @@ object CloudVoice {
                 "X-Timestamp:$stamp\r\nPath:ssml\r\n\r\n" +
                 "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' " +
                 "xml:lang='pt-BR'><voice name='$voice'>" +
-                "<prosody pitch='-6Hz' rate='-18%' volume='+0%'>$escaped</prosody>" +
+                "<prosody pitch='-4Hz' rate='-10%' volume='+0%'>$escaped</prosody>" +
                 "</voice></speak>"
             sendFrame(out, 1, ssml.toByteArray(Charsets.UTF_8))
 

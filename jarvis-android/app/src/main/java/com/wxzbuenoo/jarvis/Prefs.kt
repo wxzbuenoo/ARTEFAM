@@ -100,8 +100,12 @@ object Prefs {
         // v14: ao atualizar, a voz neural do filme (Antônio) vira o
         // padrão sempre ativa — quem ficou preso na voz robótica do
         // aparelho sai dela. Depois ele pode trocar no seletor.
-        if (!p.getBoolean("voice_v14_neural", false)) {
-            p.edit().putBoolean("voice_v14_neural", true)
+        // v22: voz JARVIS real sempre — quem ficou preso numa voz
+        // antiga do seletor (Google/aparelho/feminina) volta para o
+        // Antônio neural, sem seletor para confundir.
+        if (!p.getBoolean("voice_v22_jarvis", false)) {
+            p.edit().putBoolean("voice_v22_jarvis", true)
+                .putBoolean("voice_v14_neural", true)
                 .putString("selected_voice", CloudVoice.DEFAULT_VOICE).apply()
             return CloudVoice.DEFAULT_VOICE
         }

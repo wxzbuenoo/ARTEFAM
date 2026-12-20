@@ -1,7 +1,7 @@
 {
-  "versionCode": 21,
-  "versionName": "21.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1740920744219920/t78mwnppv9h1n9imgq8utrdd/jarvis-v21.apk",
-  "sha256": "7e88417ed2d01db757fa1444d4b6a7a74b237555d358229d5ca27d191fb6e929",
-  "notes": "v21 super IA: servidor do agente fora do celular (server/jarvis_server.py, canal autenticado, memoria/ferramentas/skills, conhecimento Artefam/rotina), app boca/ouvido fino, cerebro na nuvem com mesmo conhecimento sem servidor. Instale jarvis-v21.apk por cima, mesma chave, sem perder memoria/tarefas. Link valido ate 22/12/2026 13:34 America/Sao_Paulo; renovar a cada versao."
+  "versionCode": 22,
+  "versionName": "22.0",
+  "apkUrl": "",
+  "sha256": "c0a15501a9b5ad89a05a28af9d56b567d1f3e2e79fa71f82eef9bf55ef84cf19",
+  "notes": "v22 voz do JARVIS real: handshake v2 do Edge Read Aloud (o v1 recebia 403 desde out/2026 e a voz caia para Google/robo), Antonio neural calmo -10%/-4Hz, frases comuns embutidas na voz certa, cache novo. Instale jarvis-v22.apk por cima, mesma chave. apkUrl preencher com link novo valido na publicacao."
 }

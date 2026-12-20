@@ -842,3 +842,32 @@ avança com a aprovação dele:
 - Visão: mostrar uma foto e ele analisar.
 - Despertador com briefing falado ao acordar.
 - Contas de corte completas da Artefam por voz.
+
+## v22 — voz do JARVIS real (só voz, 20/12/2026)
+
+O Lucas aprovou a v21, mas a voz ainda não estava boa. Causa achada
+e provada testando os serviços: em outubro/2026 a Microsoft migrou
+o Edge Read Aloud para o handshake **v2**
+(`api.msedgeservices.com`, token `Sec-MS-GEC` no formato
+`<16 hex>-<64 hex>`) e o endpoint antigo passou a responder
+**403**. Ou seja: a voz neural masculina (Antônio) nunca falava no
+aparelho dele — caía para a voz do Google (feminina, desacelerada)
+ou para o robô do aparelho. Pior: o cache do Google era devolvido
+antes de tentar o neural, prendendo a voz errada para sempre.
+
+Correção, sem mexer no resto da v21:
+
+- Cliente de voz falando o protocolo **v2 de verdade** (token CS64 +
+  SHA-256, endpoint novo). Testado daqui: v1 = 403, v2 = 101 +
+  mp3 do Antônio em ~1,3s. Google (testado, mp3 válido) virou só
+  reserva depois do neural; robô do aparelho, último caso.
+- Voz masculina calma de mordomo do filme, sem clonar ator:
+  Antônio neural, ritmo -10%, tom -4Hz (antes -18%/-6Hz arrastava),
+  frases curtas e pausas naturais mantidas.
+- Frases comuns **regeradas no Antônio** e embutidas no app (12
+  frases): falam na hora, até sem internet, na voz certa.
+- Cache novo (chave v22): áudio antigo da voz errada não é reusado;
+  cache do Google nunca mais passa na frente do neural.
+- Migração: quem ficou preso numa voz antiga do seletor volta para
+  o Antônio neural sempre ativo. Painel mostra quem está falando
+  já durante a fala.

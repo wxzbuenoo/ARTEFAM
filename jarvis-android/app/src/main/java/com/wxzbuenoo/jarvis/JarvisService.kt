@@ -678,11 +678,14 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     if (file == null) break
                     if (gen != speechGen.get()) break
                     spokeAny.set(true)
+                    // v22: painel honesto de quem está falando, já
+                    // durante a fala (não só no fim).
+                    JarvisState.voiceSource = CloudVoice.lastSource
                     try {
                         CloudVoice.playBlocking(
                             file,
                             (16_000L + chunk.length * 180L).coerceAtMost(55_000L),
-                            if (CloudVoice.lastSource.contains("Google")) 0.85f else 1f
+                            if (CloudVoice.lastSource.contains("Google")) 0.92f else 1f
                         )
                     } catch (_: Exception) { break }
                     if (index < chunks.lastIndex) {
@@ -2326,9 +2329,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 "A voz natural fica sempre ativa. Ligando o motor de voz…"
             return
         }
-        tts?.setPitch(0.88f)
+        tts?.setPitch(0.90f)
         // v15: bem mais lento e natural — o Lucas achou rápido demais.
-        tts?.setSpeechRate(0.82f)
+        tts?.setSpeechRate(0.88f)
         pickJarvisVoice()
     }
 
