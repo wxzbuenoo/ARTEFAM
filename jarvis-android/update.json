@@ -1,7 +1,7 @@
 {
-  "versionCode": 15,
-  "versionName": "15.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/2460502554752900/5ns4iiwpargcg2pkj6srw6v7/jarvis-v15.apk",
-  "sha256": "1bff14499a7839aaa3f89632f42ac29e3d038ba74e249a337fdd1e92c08d01c3",
-  "notes": "v15: painel minimalista (nucleo, estado simples, Plantao/Falar/Resumo/Mais), fala bem mais lenta e natural, escuta reforçada (janela de conversa de 90s, silencio maior, wake word tolerante), 6 agentes nomeados sempre ativos (Voz, Celular, Tarefas, Artefam, Seguranca, Gi) visiveis no painel e comando 'quantos agentes', JARVIS como IA propria do Lucas (cerebro/memoria/agentes proprios, ponte pra Gi opcional). Instale jarvis-v15.apk por cima, mesma chave. Link valido ate 22/12/2026 10:24 America/Sao_Paulo; renovar a cada versao."
+  "versionCode": 16,
+  "versionName": "16.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/1709162313936529/1phhx6qcfxkx05cilfaffhgv/jarvis-v16.apk",
+  "sha256": "bf736acdfc0207eac01c4d633f3e3b9ebcc23820ab5c9d854b23dd6fcb00794d",
+  "notes": "v16: fim do 'cerebro ocupado' (modelos de raciocinio gastavam os tokens pensando; agora raciocinio desligado, testado, troca automatica, falha vira frase curta uma vez so), respostas de no maximo 1 frase curta, voz natural em corrida Edge x Google + frases comuns embutidas no APK. Instale jarvis-v16.apk por cima, mesma chave. Link valido ate 22/12/2026 10:34 America/Sao_Paulo; renovar a cada versao."
 }

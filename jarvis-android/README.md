@@ -469,6 +469,39 @@ Teste: instale por cima, abra o app (tela limpa, 6 agentes), saia e
 fale devagar "JARVIS, quantos agentes você tem?" — ele responde a
 lista, sem pressa.
 
+## v16 — cérebro que responde, fala curta, voz natural de verdade
+
+Lucas em 20/12/2026: "toda hora ele fala que o cérebro está ocupado,
+está falando muito, a voz neural não funcionou". Causas achadas e
+corrigidas, sem remover funções:
+
+- **"Cérebro ocupado" era bug**: os modelos gratuitos são de
+  raciocínio e gastavam o limite de tokens pensando, sem sobrar
+  resposta — todos falhavam igual. Agora o Nemotron vai com
+  raciocínio desligado (testado: responde completo em ~1s), Liquid
+  sem thinking de reserva, timeout curto e troca automática.
+  Se um dia falhar, ele diz "Não consegui agora, senhor" uma vez
+  só e segue ouvindo — nunca repete "cérebro ocupado". Comandos
+  locais nunca dependem do cérebro.
+- **Falando muito**: resposta do cérebro cortada para no máximo
+  1 frase curta (explicação pedida: até 3). Execução silenciosa
+  mantida, sem resumo nem repetição.
+- **Voz neural**: Edge e Google agora buscam ao mesmo tempo
+  (corrida) — o Edge falhava devagar e o robô do aparelho roubava
+  a fala. Frases comuns ("Pois não, senhor", "Feito, senhor"...)
+  vêm embutidas no APK em voz natural: falam na hora, até sem
+  internet. Painel continua dizendo quem está falando.
+
+Entrega: **`jarvis-v16.apk`** (versionCode 16, mesma chave debug,
+instala por cima da v15). Link válido até 22/12/2026 de manhã
+(10:34 America/Sao_Paulo); renovar a cada versão:
+https://muse.ai/files/1400109153196110/1709162313936529/1phhx6qcfxkx05cilfaffhgv/jarvis-v16.apk
+
+Teste: instale por cima, abra uma vez e fale "JARVIS, me conta uma
+coisa interessante" — resposta curta, voz natural, sem "cérebro
+ocupado".
+
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)

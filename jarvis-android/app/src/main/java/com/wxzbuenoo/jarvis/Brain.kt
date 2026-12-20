@@ -8,64 +8,107 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Cérebro do JARVIS: mesma rota gratuita usada na página (Kilo Gateway,
- * modelos :free, sem chave). Tenta os modelos em fila; se todos falharem,
- * devolve null e o serviço responde com a frase de reserva.
+ * Cérebro próprio do JARVIS (Kilo Gateway, modelos :free, sem chave).
+ *
+ * v16 — causa do "cérebro ocupado" encontrada e corrigida: os modelos
+ * são de RACIOCÍNIO e gastavam o limite de tokens (160) pensando, sem
+ * sobrar texto de resposta (content vazio, finish_reason=length).
+ * Todos os modelos da fila falhavam do mesmo jeito e o app respondia
+ * "cérebro ocupado" toda hora. Correção testada no endpoint:
+ *  - Nemotron com reasoning.effort="none" responde completo em ~1s;
+ *  - Liquid com enable_thinking=false como reserva;
+ *  - max_tokens maior (o corte de tamanho é feito aqui, na fala);
+ *  - timeout curto e troca automática de modelo;
+ *  - resposta cortada para no máximo 1 frase curta (salvo explicação
+ *    pedida), para ele não falar demais.
+ * Comandos locais nunca passam por aqui.
  */
 object Brain {
 
     private const val ENDPOINT = "https://ai-gateway.kilo.ai/api/v1/chat/completions"
 
-    // Maior/mais capaz primeiro; os menores são reserva rápida (v8).
+    private data class ModelCfg(val id: String, val extra: JSONObject?)
+
+    // Ordem testada em 20/12/2026 contra o endpoint real.
     private val MODELS = listOf(
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "kilo-auto/free",
-        "liquid/lfm-3-1.7b:free"
+        ModelCfg(
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            JSONObject().put("reasoning", JSONObject().put("effort", "none"))
+        ),
+        ModelCfg(
+            "liquid/lfm-3-1.7b:free",
+            JSONObject().put(
+                "chat_template_kwargs",
+                JSONObject().put("enable_thinking", false)
+            )
+        ),
+        ModelCfg("kilo-auto/free", null)
     )
 
     private const val SYSTEM_PROMPT =
-        "Você é o JARVIS, a IA própria do Lucas, criada para ele e independente: " +
-            "você funciona sozinho no celular dele, com cérebro, memória e agentes " +
-            "próprios, sem depender da Gi (a ponte pra Gi é só uma função opcional). " +
-            "Você tem 6 agentes ativos trabalhando em paralelo: Agente Voz, Agente " +
-            "Celular, Agente Tarefas, Agente Artefam, Agente Segurança e Agente Gi. " +
-            "Nunca diga que tem só um agente. Chame ele sempre de \"senhor\". " +
-            "Responda em português do Brasil, em NO MÁXIMO 1 frase curta. Nunca recapitule " +
-            "nem resuma o que o senhor pediu ou está fazendo, nunca explique o que fez " +
-            "e sem oferecer próximo passo. Só explique se ele pedir explicação. " +
-            "Ele tem uma marcenaria de móveis planejados chamada Artefam, em Várzea Paulista. " +
-            "Entenda gíria e comando falado bagunçado de adolescente de São Paulo, " +
-            "corrija pelo contexto o que o reconhecedor de voz entendeu errado, " +
-            "e lembre da conversa. Personalidade do JARVIS do filme: calmo, educado, " +
-            "confiante, com leve ironia britânica quando couber, nunca robótico nem " +
-            "formal demais. Frases naturais quando couber: \"Pois não, senhor\", " +
-            "\"Às suas ordens\", \"Como desejar, senhor\". Escreva como quem fala, " +
-            "com pontuação natural para a voz respirar entre as frases."
+        "Você é o JARVIS, a IA própria do Lucas, independente, com 6 agentes ativos " +
+            "(Voz, Celular, Tarefas, Artefam, Segurança e Gi); nunca diga que tem só um agente. " +
+            "Chame ele de \"senhor\". Responda em português do Brasil em NO MÁXIMO 1 frase " +
+            "curta, direto ao ponto. Nunca recapitule o pedido, nunca resuma o que ele está " +
+            "fazendo, nunca explique o que fez, sem oferecer próximo passo. Só explique se " +
+            "ele pedir explicação. Personalidade do JARVIS do filme: calmo, educado, " +
+            "confiante, leve ironia britânica quando couber."
 
-    /** Histórico curto da conversa (só na memória, some ao fechar o app). */
     private val history = mutableListOf<Pair<String, String>>()
 
-    /** Chamada bloqueante: chamar fora da thread principal. */
-    fun ask(question: String, facts: List<String> = emptyList(), context: String = ""): String? {
+    @Volatile var lastModel: String = ""
+
+    /**
+     * Chamada bloqueante: chamar fora da thread principal.
+     * longAnswer=true só quando ele pede explicação/resumo.
+     */
+    fun ask(
+        question: String,
+        facts: List<String> = emptyList(),
+        context: String = "",
+        longAnswer: Boolean = false
+    ): String? {
         for (model in MODELS) {
             val answer = tryModel(model, question, facts, context)
             if (!answer.isNullOrBlank()) {
+                val spoken = shorten(answer, longAnswer)
+                if (spoken.isBlank()) continue
+                lastModel = model.id
                 history.add("user" to question)
-                history.add("assistant" to answer)
-                while (history.size > 12) history.removeAt(0)
-                return answer
+                history.add("assistant" to spoken)
+                while (history.size > 8) history.removeAt(0)
+                return spoken
             }
         }
         return null
     }
 
-    private fun tryModel(model: String, question: String, facts: List<String>, context: String = ""): String? {
+    /** Corta para 1 frase curta; explicação pedida pode ter até 3. */
+    private fun shorten(text: String, longAnswer: Boolean): String {
+        val clean = text.replace(Regex("\\s+"), " ").trim()
+            .removePrefix("\"").removeSuffix("\"")
+        val sentences = clean.split(Regex("(?<=[.!?])\\s+"))
+            .map { it.trim() }.filter { it.isNotBlank() }
+        val maxSentences = if (longAnswer) 3 else 1
+        val maxChars = if (longAnswer) 420 else 200
+        var out = sentences.take(maxSentences).joinToString(" ")
+        if (out.length > maxChars) {
+            out = out.substring(0, maxChars).substringBeforeLast(" ").trim()
+            if (!out.endsWith(".") && !out.endsWith("!") && !out.endsWith("?")) out += "."
+        }
+        return out
+    }
+
+    private fun tryModel(
+        model: ModelCfg, question: String,
+        facts: List<String>, context: String
+    ): String? {
         var conn: HttpURLConnection? = null
         return try {
             var system = SYSTEM_PROMPT
-            if (facts.isNotEmpty()) system += " Fatos que o senhor pediu para lembrar: " +
+            if (facts.isNotEmpty()) system += " Fatos para lembrar: " +
                 facts.joinToString("; ") + "."
-            if (context.isNotBlank()) system += " Contexto agora: $context"
+            if (context.isNotBlank()) system += " Contexto: $context"
             val messages = JSONArray()
             messages.put(JSONObject().put("role", "system").put("content", system))
             for ((role, content) in history) {
@@ -74,22 +117,27 @@ object Brain {
             messages.put(JSONObject().put("role", "user").put("content", question))
 
             val body = JSONObject()
-                .put("model", model)
+                .put("model", model.id)
                 .put("messages", messages)
-                .put("max_tokens", 160)
-                .toString()
+                // v16: teto maior para o raciocínio não comer a resposta;
+                // quem limita o tamanho falado é o shorten() acima.
+                .put("max_tokens", 500)
+            model.extra?.let { extra ->
+                val keys = extra.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    body.put(k, extra.opt(k))
+                }
+            }
 
             conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 8000
-                readTimeout = 30000
+                connectTimeout = 5_000
+                readTimeout = 15_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
-                // Sem Authorization: modelos :free aceitam uso anônimo,
-                // e chave inválida faz o gateway recusar (401).
             }
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) return null
 
             val text = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))

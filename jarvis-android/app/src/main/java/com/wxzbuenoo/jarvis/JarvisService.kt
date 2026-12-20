@@ -144,6 +144,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private var listening = false
     private var speaking = false
     private var thinking = false
+    @Volatile private var lastBrainFailSpokenAt = 0L
     private var awakeUntil = 0L
     private var wakeLock: PowerManager.WakeLock? = null
     private var consecutiveErrors = 0
@@ -603,12 +604,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             // começar a falar rápido, cai para o TTS do aparelho; se
             // travar no meio, encerra e volta a ouvir. A geração faz a
             // thread atrasada desistir sem tocar por cima da escuta.
-            main.postDelayed({
-                if (gen == speechGen.get() && speaking && !spokeAny.get()) {
-                    JarvisState.addLog("Voz da nuvem demorou: usando a voz do aparelho")
-                    speakDevice(text)
-                }
-            }, 14_000L)
+            // v16: sem timer roubando a fala para o robô do aparelho;
+            // a própria thread da nuvem decide o fallback no fim.
             val safetyMs = (20_000L + text.length * 160L).coerceAtMost(110_000L)
             main.postDelayed({
                 if (gen == speechGen.get() && speaking) {
@@ -629,13 +626,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     } catch (_: Exception) { null }
                     if (file == null) break
                     if (gen != speechGen.get()) break
+                    spokeAny.set(true)
                     try {
                         CloudVoice.playBlocking(
                             file,
                             (16_000L + chunk.length * 180L).coerceAtMost(55_000L),
                             if (CloudVoice.lastSource.contains("Google")) 0.85f else 1f
                         )
-                        spokeAny.set(true)
                     } catch (_: Exception) { break }
                     if (index < chunks.lastIndex) {
                         try { Thread.sleep(pauseAfter(chunk)) } catch (_: Exception) { }
@@ -1631,7 +1628,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         ) {
             Prefs.setProactive(this, true)
             scheduleTaskReminders()
-            speak("Modo proativo ligado, senhor. Aviso antes dos compromissos que o senhor anotar.")
+            speak("Proativo ligado, senhor.")
             return
         }
         val now = System.currentTimeMillis()
@@ -1706,10 +1703,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                         "concluída"
                     )
                     JarvisState.addLog("Pedido para a Gi guardado: $text")
-                    speak(
-                        "Pedido para a Gi guardado, senhor. " +
-                            "Diga envia para a Gi quando quiser mandar."
-                    )
+                    speak("Guardado, senhor.")
                     maybeSendGiEndpoint()
                 }
             }
@@ -3134,13 +3128,30 @@ speak("Seletor aberto, senhor.")
                 notes.takeLast(3).joinToString("; "))
             val pendGi = GiBridge.pending(this).size
             if (pendGi > 0) ctxParts.add("$pendGi pedido(s) pendente(s) para a Gi")
-            val answer = Brain.ask(question, Prefs.facts(this), ctxParts.joinToString(". "))
+            val longAnswer = listOf(
+                "explica", "explique", "resumo", "resuma", "detalha", "lista"
+            ).any { question.contains(it) }
+            val answer = Brain.ask(
+                question, Prefs.facts(this), ctxParts.joinToString(". "), longAnswer
+            )
             if (answer != null) {
-                JarvisState.brainStatus = "online (Kilo :free)"
+                JarvisState.brainStatus = "online"
                 speakIfCurrent(gen, agentId, answer)
             } else {
-                JarvisState.brainStatus = "ocupado agora"
-                speakIfCurrent(gen, agentId, "Cérebro ocupado agora, senhor. Pergunte de novo.")
+                // v16: nunca "cérebro ocupado" repetido. Uma frase curta
+                // uma vez; se falhar de novo em seguida, silêncio e segue
+                // ouvindo. Comandos locais não dependem do cérebro.
+                JarvisState.brainStatus = "sem resposta agora (comandos locais ok)"
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastBrainFailSpokenAt > 90_000L) {
+                    lastBrainFailSpokenAt = nowMs
+                    speakIfCurrent(gen, agentId, "Não consegui agora, senhor.")
+                } else {
+                    JarvisState.finishAgent(agentId, "sem resposta")
+                    thinking = false
+                    updateMode()
+                    if (running && !mediaPaused) restartListening(350)
+                }
             }
         }
     }

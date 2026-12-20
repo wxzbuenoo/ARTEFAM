@@ -86,7 +86,7 @@ object CloudVoice {
     // v13: disjuntor do Edge — falhou seguido, pula por um tempo.
     @Volatile private var edgeFailures = 0
     @Volatile private var edgeBlockedUntil = 0L
-    private const val EDGE_BLOCK_MS = 45 * 60_000L
+    private const val EDGE_BLOCK_MS = 10 * 60_000L
     private const val EDGE_FAIL_LIMIT = 2
 
     // Cookie muid que o cliente Edge real manda (aleatório, sem conta).
@@ -118,45 +118,94 @@ object CloudVoice {
      * indisponível — quem chama usa o TTS do aparelho.
      * Deve rodar fora da thread principal.
      */
+    /** v16: frases comuns embutidas no APK (voz natural, ver
+     *  EmbeddedVoice) — falam na hora, até sem internet. */
+    private fun embeddedFile(ctx: Context, text: String): File? {
+        val b64 = EmbeddedVoice.PHRASES[text] ?: return null
+        return try {
+            val dir = File(ctx.cacheDir, "cloudvoice").apply { mkdirs() }
+            val out = File(dir, "embedded-" + text.hashCode() + ".mp3")
+            if (!out.exists() || out.length() < 1000) {
+                out.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+            }
+            if (out.length() > 1000) out else null
+        } catch (_: Exception) { null }
+    }
+
     fun fetch(ctx: Context, voiceId: String, text: String): File? {
         val clean = text.trim()
         if (clean.isEmpty()) return null
         val option = CLOUD_VOICES.firstOrNull { it.id == voiceId }
             ?: CLOUD_VOICES.first()
-        // 1) Edge neural (se for voz Edge e o disjuntor estiver fechado)
+
+        // Cache primeiro (qualquer fonte natural já baixada).
         if (option.edgeVoice != null) {
-            val edgeCache = cacheFile(ctx, "edge", option.id, clean)
-            readCache(edgeCache)?.let {
+            readCache(cacheFile(ctx, "edge", option.id, clean))?.let {
                 lastSource = "nuvem neural (cache no aparelho)"
                 return it
             }
-            if (System.currentTimeMillis() >= edgeBlockedUntil) {
-                val bytes = try { edgeTts(option.edgeVoice, clean) }
-                    catch (_: Exception) { null }
-                if (bytes != null && bytes.size > 1000) {
-                    edgeFailures = 0
-                    lastSource = "nuvem neural (${option.label.substringBefore(" —")})"
-                    return writeCache(edgeCache, bytes)
-                }
-                // Falhou: conta para o disjuntor e segue para o Google
-                // SEM gravar o áudio do Google na chave do Edge.
-                edgeFailures++
-                if (edgeFailures >= EDGE_FAIL_LIMIT) {
-                    edgeBlockedUntil = System.currentTimeMillis() + EDGE_BLOCK_MS
-                    edgeFailures = 0
-                }
-            }
         }
-        // 2) Google natural (cache próprio, fonte real na chave)
         val googleCache = cacheFile(ctx, "google", "cloud:google", clean)
         readCache(googleCache)?.let {
             lastSource = "nuvem Google (cache no aparelho)"
             return it
         }
-        val bytes = try { googleTts(clean) } catch (_: Exception) { null }
-        if (bytes == null || bytes.size < 1000) return null
-        lastSource = "nuvem Google (voz natural)"
-        return writeCache(googleCache, bytes)
+        // Frase comum embutida: natural na hora, sem rede.
+        embeddedFile(ctx, clean)?.let {
+            lastSource = "voz natural embutida no app"
+            return it
+        }
+
+        // v16 CORRIDA: antes o Edge falhava devagar (até 5s por frase)
+        // e só depois o Google era tentado; a fala caía para o robô do
+        // aparelho. Agora Edge e Google buscam AO MESMO TEMPO: se o
+        // Edge neural responder em até 2,5s ele vence (voz masculina
+        // do filme); senão o Google natural, que já chegou, fala.
+        val edgeCache = if (option.edgeVoice != null)
+            cacheFile(ctx, "edge", option.id, clean) else null
+        val edgeAllowed = option.edgeVoice != null &&
+            System.currentTimeMillis() >= edgeBlockedUntil
+        val edgeResult = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
+        val googleResult = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
+        val edgeThread = if (edgeAllowed) Thread {
+            edgeResult.set(try { edgeTts(option.edgeVoice!!, clean) }
+                catch (_: Exception) { null })
+        }.apply { isDaemon = true; start() } else null
+        val googleThread = Thread {
+            googleResult.set(try { googleTts(clean) }
+                catch (_: Exception) { null })
+        }.apply { isDaemon = true; start() }
+
+        // Espera curta pelo Edge neural; Google corre em paralelo.
+        edgeThread?.join(2_500L)
+        val edgeBytes = edgeResult.get()
+        if (edgeBytes != null && edgeBytes.size > 1000 && edgeCache != null) {
+            edgeFailures = 0
+            lastSource = "nuvem neural (${option.label.substringBefore(" —")})"
+            return writeCache(edgeCache, edgeBytes)
+        }
+        if (edgeAllowed && edgeThread?.isAlive == false) {
+            edgeFailures++
+            if (edgeFailures >= EDGE_FAIL_LIMIT) {
+                edgeBlockedUntil = System.currentTimeMillis() + EDGE_BLOCK_MS
+                edgeFailures = 0
+            }
+        }
+        googleThread.join(6_000L)
+        val googleBytes = googleResult.get()
+        if (googleBytes != null && googleBytes.size > 1000) {
+            lastSource = "nuvem Google (voz natural)"
+            return writeCache(googleCache, googleBytes)
+        }
+        // Última chance: Edge atrasado ainda pode chegar.
+        edgeThread?.join(3_000L)
+        val lateEdge = edgeResult.get()
+        if (lateEdge != null && lateEdge.size > 1000 && edgeCache != null) {
+            edgeFailures = 0
+            lastSource = "nuvem neural (${option.label.substringBefore(" —")})"
+            return writeCache(edgeCache, lateEdge)
+        }
+        return null
     }
 
     private fun pruneCache(dir: File?) {
