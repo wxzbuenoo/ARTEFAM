@@ -1,7 +1,7 @@
 {
   "versionCode": 22,
   "versionName": "22.0",
-  "apkUrl": "",
+  "apkUrl": "https://muse.ai/files/1400109153196110/2044889192857994/16ui2fjo0wa7irumqvr3mql3/jarvis-v22.apk",
   "sha256": "c0a15501a9b5ad89a05a28af9d56b567d1f3e2e79fa71f82eef9bf55ef84cf19",
-  "notes": "v22 voz do JARVIS real: handshake v2 do Edge Read Aloud (o v1 recebia 403 desde out/2026 e a voz caia para Google/robo), Antonio neural calmo -10%/-4Hz, frases comuns embutidas na voz certa, cache novo. Instale jarvis-v22.apk por cima, mesma chave. apkUrl preencher com link novo valido na publicacao."
+  "notes": "v22 voz do JARVIS real: handshake v2 do Edge Read Aloud (o v1 recebia 403 desde out/2026 e a voz caia para Google/robo), Antonio neural calmo -10%/-4Hz, frases comuns embutidas na voz certa, cache novo. Instale jarvis-v22.apk por cima, mesma chave. Link valido ate 22/12/2026 14:54 America/Sao_Paulo."
 }
