@@ -265,4 +265,58 @@ object Prefs {
         .putString("update_apk_url", apkUrl)
         .putString("update_sha256", sha256)
         .apply()
+
+    // ---------- v18: atualização sozinha de verdade ----------
+    /** Baixa sozinho quando há versão nova; só o toque de instalar é dele. */
+    fun updateAutoDownload(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("update_auto_download", true)
+    fun setUpdateAutoDownload(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("update_auto_download", value).apply()
+
+    /** Versão já baixada aguardando o toque (não baixa de novo à toa). */
+    fun updateDownloadedCode(ctx: Context): Int =
+        prefs(ctx).getInt("update_downloaded_code", 0)
+    fun setUpdateDownloadedCode(ctx: Context, code: Int) =
+        prefs(ctx).edit().putInt("update_downloaded_code", code).apply()
+
+    // ---------- v18: só minha voz (sensibilidade calibrada) ----------
+    /**
+     * Limite honesto: app comum não tem biometria de voz de verdade.
+     * Isto é sensibilidade da wake word calibrada pela confiança do
+     * reconhecedor quando o Lucas chama — chamado fraco/distante ou
+     * de outra pessoa tende a ser ignorado; com barulho pode recusar
+     * até ele (o botão Falar sempre funciona).
+     */
+    fun onlyMyVoice(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("only_my_voice", false)
+    fun setOnlyMyVoice(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("only_my_voice", value).apply()
+    fun wakeThreshold(ctx: Context): Float =
+        prefs(ctx).getFloat("wake_threshold", 0.5f)
+    fun setWakeThreshold(ctx: Context, value: Float) =
+        prefs(ctx).edit()
+            .putFloat("wake_threshold", value.coerceIn(0.3f, 0.8f)).apply()
+
+    // ---------- v18: resumo da manhã em horário opcional ----------
+    fun morningEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("morning_enabled", false)
+    fun setMorningEnabled(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("morning_enabled", value).apply()
+    fun morningHour(ctx: Context): Int = prefs(ctx).getInt("morning_hour", 7)
+    fun morningMinute(ctx: Context): Int = prefs(ctx).getInt("morning_minute", 0)
+    fun setMorningTime(ctx: Context, hour: Int, minute: Int) =
+        prefs(ctx).edit()
+            .putInt("morning_hour", hour.coerceIn(0, 23))
+            .putInt("morning_minute", minute.coerceIn(0, 59)).apply()
+    fun morningSpokenDay(ctx: Context): String =
+        prefs(ctx).getString("morning_spoken_day", "") ?: ""
+    fun setMorningSpokenDay(ctx: Context, day: String) =
+        prefs(ctx).edit().putString("morning_spoken_day", day).apply()
+
+    // ---------- v18: bateria inteligente ----------
+    /** Escuta leve com tela apagada há muito tempo, sem perder o nome. */
+    fun smartBattery(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("smart_battery", true)
+    fun setSmartBattery(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("smart_battery", value).apply()
 }

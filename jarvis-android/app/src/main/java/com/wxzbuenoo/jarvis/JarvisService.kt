@@ -183,6 +183,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private var pendingAlarmHour = -1
     private var pendingAlarmMinute = 0
     private var pendingAlarmLabel = ""
+    // v18: só minha voz (calibração), Artefam, bateria inteligente.
+    @Volatile private var lastConfidence = -1f
+    private var calibratingVoice = false
+    private val calibrationSamples = mutableListOf<Float>()
+    private var pendingWhatsAppText = ""
+    private var screenOffSince = 0L
+    @Volatile private var lightListening = false
     private val proactiveRunnable = object : Runnable {
         override fun run() {
             if (!running) return
@@ -969,12 +976,15 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             val awakeNow = System.currentTimeMillis() <= awakeUntil
             // v17: sessões bem mais longas — falar devagar, com pausa
             // no meio, não corta; e reiniciar menos = apitar menos.
+            // v18 bateria inteligente: escuta leve = sessões bem mais
+            // longas e menos reinícios, wake word continua valendo.
+            val light = lightListening && !awakeNow
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 12000L else 7000L)
+                if (awakeNow) 12000L else if (light) 20000L else 7000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 10000L else 5500L)
+                if (awakeNow) 10000L else if (light) 16000L else 5500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                if (awakeNow) 25000L else 12000L)
+                if (awakeNow) 25000L else if (light) 45000L else 12000L)
         }
         beepGuard()
         try {
@@ -1281,8 +1291,31 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         )
     }
 
+    /** v18 bateria inteligente: tela apagada há 30+ min e sentinela
+     *  quieto = escuta leve (sessões longas, menos reinícios), sem
+     *  perder a wake word. Acordou/falou/tela ligou, volta ao normal. */
+    private fun updateLightListening() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val now = System.currentTimeMillis()
+        if (pm.isInteractive) screenOffSince = 0L
+        else if (screenOffSince == 0L) screenOffSince = now
+        val shouldLight = Prefs.smartBattery(this) && !pm.isInteractive &&
+            screenOffSince > 0 && now - screenOffSince > 30 * 60_000L &&
+            now > awakeUntil && !speaking && !thinking && !mediaPaused &&
+            !Prefs.buttonOnly(this)
+        if (shouldLight != lightListening) {
+            lightListening = shouldLight
+            JarvisState.lightListening = shouldLight
+            JarvisState.addLog(
+                if (shouldLight) "Bateria inteligente: escuta leve"
+                else "Bateria inteligente: escuta normal"
+            )
+        }
+    }
+
     private fun watchdogTick() {
         if (!running) return
+        updateLightListening()
         drainInstantNotifications()
         val now = System.currentTimeMillis()
         // Permissão voltou? Retoma sozinho. Sumiu? Avisa, sem morrer.
@@ -1606,6 +1639,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // Entre as alternativas, prefere a que contém o chamado "JARVIS":
         // a primeira opção do reconhecedor nem sempre é a certa.
         val heard = texts.firstOrNull { containsWakeWord(it) } ?: texts.firstOrNull()
+        // v18: confiança do reconhecedor na alternativa escolhida
+        // (base da calibração "só minha voz"; pode vir ausente).
+        lastConfidence = try {
+            val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+            val idx = if (heard != null) texts.indexOf(heard) else -1
+            if (scores != null && idx in scores.indices) scores[idx] else -1f
+        } catch (_: Exception) { -1f }
         if (heard != null) handleHeard(heard)
         if (running && !speaking && !thinking && !mediaPaused) restartListening(250)
     }
@@ -1639,6 +1679,32 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val called = containsWakeWord(heard)
         val awake = now <= awakeUntil
         if (!called && !awake) return // sentinela: ignora conversa alheia
+        // v18 calibração "só minha voz": guarda a confiança de 3
+        // chamados do Lucas e ajusta a sensibilidade a partir dela.
+        if (calibratingVoice && called) {
+            calibrationSamples.add(if (lastConfidence >= 0) lastConfidence else 0.7f)
+            awakeUntil = now + AWAKE_WINDOW_MS
+            awakeHardCap = awakeUntil + AWAKE_HARD_EXTRA_MS
+            if (calibrationSamples.size < 3) {
+                speak("Ouvi, senhor. Chame JARVIS de novo.")
+            } else {
+                calibratingVoice = false
+                val avg = calibrationSamples.average().toFloat()
+                Prefs.setWakeThreshold(this, avg - 0.18f)
+                Prefs.setOnlyMyVoice(this, true)
+                calibrationSamples.clear()
+                speak("Calibrado, senhor. Só minha voz ligado.")
+            }
+            return
+        }
+        // v18: chamado fraco demais no modo só minha voz é ignorado
+        // (sensibilidade calibrada, não biometria — ver Prefs).
+        if (called && !awake && Prefs.onlyMyVoice(this) &&
+            lastConfidence >= 0 && lastConfidence < Prefs.wakeThreshold(this)
+        ) {
+            JarvisState.addLog("Chamado fraco ignorado (só minha voz)")
+            return
+        }
 
         JarvisState.lastHeard = heard
         JarvisState.addLog("Você: $heard")
@@ -1661,6 +1727,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
         // v13 proativo: "sim" ativa o alarme sugerido (ele confirma
         // na tela do despertador; nada é criado escondido).
+        if (pendingWhatsAppText.isNotBlank() &&
+            command in setOf("sim", "pode", "abre", "manda", "pode abrir", "quero")
+        ) {
+            val text = pendingWhatsAppText; pendingWhatsAppText = ""
+            openWhatsAppText(text)
+            return
+        }
         if (pendingAlarmHour >= 0 &&
             command in setOf("sim", "pode", "ativa", "ativa sim", "quero", "pode ativar")
         ) {
@@ -1825,6 +1898,50 @@ speak("Seletor aberto, senhor.")
                 answerPunctuation(command)
             command.contains("pontuacao") || command.contains("exercicio de pontuar") ||
                 command == "pontuar" -> startPunctuation()
+            command.contains("resumo da manha") && !command.contains("desliga") && !command.contains("sem resumo") -> {
+                val nums = parseNumbers(command)
+                if (nums.isNotEmpty() && (command.contains("as ") || command.contains("para "))) {
+                    val h = nums[0].toInt().coerceIn(0, 23)
+                    val m = if (command.contains("e meia")) 30
+                        else nums.getOrNull(1)?.toInt()?.coerceIn(0, 59) ?: 0
+                    Prefs.setMorningTime(this, h, m)
+                    Prefs.setMorningEnabled(this, true)
+                    speak("Resumo da manhã às ${"%02d:%02d".format(h, m)}, senhor.")
+                } else resumoManha()
+            }
+            command.contains("desliga o resumo da manha") ||
+                command.contains("sem resumo da manha") -> {
+                Prefs.setMorningEnabled(this, false)
+                speak("Resumo da manhã desligado, senhor.")
+            }
+            command.contains("calibrar minha voz") ||
+                command.contains("calibra minha voz") ||
+                command.contains("calibrar a voz") -> {
+                calibratingVoice = true
+                calibrationSamples.clear()
+                awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
+                awakeHardCap = awakeUntil + AWAKE_HARD_EXTRA_MS
+                speak("Diga JARVIS três vezes, senhor, do seu jeito normal.")
+            }
+            command.contains("so minha voz") &&
+                (command.contains("desliga") || command.contains("tira")) -> {
+                Prefs.setOnlyMyVoice(this, false)
+                speak("Só minha voz desligado, senhor.")
+            }
+            command.contains("so minha voz") ||
+                command.contains("so a minha voz") -> {
+                Prefs.setOnlyMyVoice(this, true)
+                speak("Só minha voz ligado, senhor. Para calibrar, diga calibrar minha voz.")
+            }
+            command.contains("bateria inteligente") &&
+                (command.contains("desliga") || command.contains("tira")) -> {
+                Prefs.setSmartBattery(this, false)
+                speak("Bateria inteligente desligada, senhor.")
+            }
+            command.contains("bateria inteligente") -> {
+                Prefs.setSmartBattery(this, true)
+                speak("Bateria inteligente ligada, senhor.")
+            }
             command.contains("resumo do dia") || command.contains("resumo de hoje") ||
                 command == "meu dia" -> resumoDoDia()
             command.startsWith("nova tarefa ") || command.startsWith("cria tarefa ") ||
@@ -1845,6 +1962,7 @@ speak("Seletor aberto, senhor.")
             command.contains("meu investimento") || command.contains("investimento do mes") ||
                 command.contains("quanto investi") || command == "investimento" ->
                 investmentSummary()
+            artefamQuoteCommand(command) -> Unit // v18 Artefam forte
             giShortcutText(command) != null -> {
                 val text = giShortcutText(command)!!
                 GiBridge.add(this, text)
@@ -1887,7 +2005,7 @@ speak("Seletor aberto, senhor.")
                 )
             }
             command.contains("comandos") || command == "ajuda" ->
-                speak("Comandos: liga a lanterna, ativa o não perturbe, abre o YouTube, volume, brilho, onde eu estou, ler notificações, briefing, resumo do dia, tarefas, nova tarefa, conclui tarefa, registra Pix, meu investimento, prática de pontuação, pesquisa, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
+                speak("Comandos: liga a lanterna, ativa o não perturbe, abre o YouTube, volume, brilho, onde eu estou, ler notificações, briefing, resumo do dia, tarefas, nova tarefa, conclui tarefa, registra Pix, meu investimento, prática de pontuação, pesquisa, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, resumo da manhã, orçamento Artefam com medidas, calibrar minha voz, bateria inteligente, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico e perguntas livres, senhor.")
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -1989,7 +2107,7 @@ speak("Seletor aberto, senhor.")
     private fun maybeAutoCheckUpdate() {
         if (!Prefs.updateAutoCheck(this)) return
         val last = Prefs.updateLastCheck(this)
-        if (System.currentTimeMillis() - last < 24 * 60 * 60 * 1000L) return
+        if (System.currentTimeMillis() - last < 6 * 60 * 60 * 1000L) return // v18: confere a cada 6h
         checkUpdate(announce = false)
     }
 
@@ -2002,12 +2120,23 @@ speak("Seletor aberto, senhor.")
                             "Atualização ${result.info.versionName} disponível"
                         )
                         notifyUpdateAvailable(result.info)
-                        speak(
-                            "Versão ${result.info.versionName} disponível, senhor." +
-                                if (result.info.apkUrl.isBlank())
-                                    " Peça o link à Gi ou cole no painel."
-                                else " Diga baixar atualização."
-                        )
+                        // v18: atualização sozinha de verdade — baixa
+                        // sem ele pedir e só pede o toque de instalar.
+                        if (Prefs.updateAutoDownload(this) &&
+                            result.info.apkUrl.isNotBlank() &&
+                            Prefs.updateDownloadedCode(this) != result.info.versionCode &&
+                            !Updater.downloading
+                        ) {
+                            JarvisState.addLog("Baixando atualização sozinho")
+                            startUpdateDownload(auto = true)
+                        } else {
+                            speak(
+                                "Versão ${result.info.versionName} disponível, senhor." +
+                                    if (result.info.apkUrl.isBlank())
+                                        " Peça o link à Gi ou cole no painel."
+                                    else " Diga baixar atualização."
+                            )
+                        }
                     }
                     is Updater.CheckResult.UpToDate ->
                         if (announce) speak("Já está atualizado, senhor.")
@@ -2037,12 +2166,15 @@ speak("Seletor aberto, senhor.")
         startUpdateDownload()
     }
 
-    private fun startUpdateDownload() {
-        speak("Baixando atualização, senhor.")
+    private fun startUpdateDownload(auto: Boolean = false) {
+        if (!auto) speak("Baixando atualização, senhor.")
         Updater.downloadAndInstall(this) { ok, message ->
             main.post {
                 if (ok) {
                     JarvisState.addLog("Atualização baixada")
+                    Prefs.setUpdateDownloadedCode(
+                        this, Prefs.updateAvailableCode(this)
+                    )
                     speak("Atualização baixada, senhor. Toque para instalar.")
                 } else {
                     speak("Falha no download, senhor.")
@@ -2389,7 +2521,22 @@ speak("Seletor aberto, senhor.")
      * outro app está tocando/falando/pensando.
      */
     private fun proactiveCheck() {
-        if (!running || !Prefs.proactive(this)) return
+        if (!running) return
+        // v18: resumo da manhã no horário que ele escolheu (opcional).
+        if (Prefs.morningEnabled(this) && !speaking && !thinking && !mediaPaused) {
+            val cal = Calendar.getInstance()
+            val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+            val dueMin = Prefs.morningHour(this) * 60 + Prefs.morningMinute(this)
+            val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            if (nowMin in dueMin..(dueMin + 10) &&
+                Prefs.morningSpokenDay(this) != day
+            ) {
+                Prefs.setMorningSpokenDay(this, day)
+                resumoManha()
+                return
+            }
+        }
+        if (!Prefs.proactive(this)) return
         if (speaking || thinking || mediaPaused) return
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         if (hour >= 23 || hour < 7) return
@@ -2458,6 +2605,158 @@ speak("Seletor aberto, senhor.")
         val label = "Tarefa: ${task.text}"
         timerRunnables.remove(label)?.let { main.removeCallbacks(it) }
         JarvisState.removeProtocol(label)
+    }
+
+
+    /** v18: resumo da manhã falado, ~30 segundos. */
+    private fun resumoManha() {
+        val gen = taskGen.get()
+        val agentId = JarvisState.startAgent("Agente Tarefas: resumo da manhã")
+        foregroundAgentId = agentId
+        thinking = true; thinkingSince = System.currentTimeMillis()
+        JarvisState.mode = "PENSANDO"
+        startBargeInListening()
+        thread(name = "jarvis-manha") {
+            val hora = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date())
+            val parts = mutableListOf("${greeting()}, senhor. São $hora.")
+            fetchWeather()?.let { parts.add(it) }
+            val today = GiFunctions.todayTasks(this)
+            parts.add(
+                if (today.isEmpty()) "Nenhuma tarefa para hoje."
+                else "Hoje: " + today.take(3).joinToString("; ") {
+                    it.text + GiFunctions.dueText(it)
+                } + "."
+            )
+            val pend = GiBridge.pending(this).size + GiBridge.awaiting(this).size
+            if (pend > 0) parts.add("$pend pedido(s) aguardando na fila da Gi.")
+            val level = batteryLevel()
+            if (level in 0..30) parts.add("Bateria em $level%, melhor carregar.")
+            if (Prefs.updateAvailableCode(this) > Updater.currentVersionCode(this)) {
+                parts.add("Tem atualização nova do JARVIS.")
+            }
+            speakIfCurrent(gen, agentId, parts.joinToString(" "))
+        }
+    }
+
+    /** Abre o WhatsApp com o texto pronto; quem envia é o Lucas. */
+    private fun openWhatsAppText(text: String) {
+        try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+                setPackage("com.whatsapp")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            speakQuiet("WhatsApp aberto com o texto, senhor. Confira e envie.")
+        } catch (_: Exception) {
+            try {
+                startActivity(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                speakQuiet("Texto pronto para compartilhar, senhor.")
+            } catch (_: Exception) {
+                speak("Não consegui abrir o WhatsApp, senhor.")
+            }
+        }
+    }
+
+    /**
+     * v18 Artefam forte. True se era comando Artefam:
+     * - "preço do metro artefam 900" salva o preço por m²
+     * - "orçamento artefam painel 2,20 por 2,52 para William"
+     * - "artefam cozinha 3 por 2 a 900 o metro"
+     * - "clientes artefam" / "manda o orçamento no whatsapp"
+     */
+    private fun artefamQuoteCommand(command: String): Boolean {
+        val nums = parseNumbers(command)
+        when {
+            command.contains("clientes artefam") ||
+                command.contains("orcamentos artefam") ||
+                command.contains("meus orcamentos") -> {
+                val list = ArtefamQuotes.quotes(this)
+                speak(
+                    if (list.isEmpty()) "Nenhum orçamento guardado ainda, senhor."
+                    else "Últimos orçamentos: " +
+                        list.takeLast(3).joinToString("; ") {
+                            ArtefamQuotes.summaryLine(it)
+                        } + ", senhor."
+                )
+                return true
+            }
+            (command.contains("manda") || command.contains("envia") ||
+                command.contains("abre")) && command.contains("orcamento") &&
+                command.contains("whatsapp") -> {
+                val text = ArtefamQuotes.lastText(this)
+                if (text.isBlank()) speak("Nenhum orçamento pronto ainda, senhor.")
+                else openWhatsAppText(text)
+                return true
+            }
+            (command.contains("preco do metro") ||
+                command.contains("metro da artefam") ||
+                command.contains("metro quadrado")) && nums.isNotEmpty() -> {
+                val price = nums.last()
+                ArtefamQuotes.setPricePerM2(this, price)
+                speak("Preço salvo: ${ArtefamQuotes.money(price)} o metro quadrado, senhor.")
+                return true
+            }
+            (command.contains("artefam") || command.contains("orcamento")) &&
+                ArtefamQuotes.parseMeasures(command) != null -> {
+                val (w, h, rest) = ArtefamQuotes.parseMeasures(command)!!
+                // Preço falado no comando ("a 900 o metro") ou o salvo.
+                var price = ArtefamQuotes.pricePerM2(this)
+                val spokenPrice = rest.firstOrNull { it >= 50 }
+                    ?: nums.lastOrNull { it >= 50 && command.contains("metro") }
+                if (spokenPrice != null) {
+                    price = spokenPrice
+                    ArtefamQuotes.setPricePerM2(this, price)
+                }
+                if (price <= 0) {
+                    speak(
+                        "Área de ${ArtefamQuotes.measure(w * h)} metros quadrados, senhor. " +
+                            "Me diga o preço do metro uma vez: preço do metro Artefam 900."
+                    )
+                    return true
+                }
+                // Cliente depois de "para/pro/pra"; item = palavra conhecida.
+                val client = listOf(" para ", " pro ", " pra ")
+                    .firstNotNullOfOrNull { marker ->
+                        val idx = command.lastIndexOf(marker)
+                        if (idx >= 0) command.substring(idx + marker.length)
+                            .trim().split(" ").take(2).joinToString(" ")
+                            .replaceFirstChar { it.uppercase() }
+                        else null
+                    } ?: ""
+                val item = listOf(
+                    "painel", "cozinha", "guarda roupa", "guarda-roupa",
+                    "quarto", "banheiro", "escritorio", "closet", "mesa",
+                    "gabinete", "armario", "movel"
+                ).firstOrNull { command.contains(it) }
+                    ?.replaceFirstChar { it.uppercase() } ?: "Móvel sob medida"
+                val quote = ArtefamQuotes.Quote(
+                    client, item, w, h, price, w * h * price,
+                    System.currentTimeMillis()
+                )
+                ArtefamQuotes.addQuote(this, quote)
+                JarvisState.finishAgent(
+                    JarvisState.startAgent("Agente Artefam: orçamento $item"),
+                    "concluída"
+                )
+                pendingWhatsAppText = ArtefamQuotes.whatsappText(quote)
+                speak(
+                    "$item de ${ArtefamQuotes.measure(w)} por " +
+                        "${ArtefamQuotes.measure(h)}: " +
+                        "${ArtefamQuotes.money(quote.total)}, senhor. " +
+                        "Texto pronto. Abro o WhatsApp?"
+                )
+                return true
+            }
+        }
+        return false
     }
 
     /** Resumo do dia estilo Gi: curto, tudo que importa de uma vez. */

@@ -1,7 +1,7 @@
 {
-  "versionCode": 17,
-  "versionName": "17.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/2243174533292920/ddh9ypu61weoup5o37hzoj8w/jarvis-v17.apk",
-  "sha256": "ea254ad61e6cb5d17f8415bf3d821b6c4770099ccdb9b193104c444668439597",
-  "notes": "v17: painel bonito estilo filme (nucleo arc reactor animado, fundo elegante, botoes grandes arredondados, 6 agentes com icones/cores, transicoes suaves, tela principal so nucleo+estado+4 botoes), microfone no maximo (watchdog 1s, sessao morta detectada em 4s, sessoes longas sem cortar nem apitar, wake word mais tolerante, recuperacao rapida), aviso instantaneo de notificacao com autorizacao (curto, sem ler conteudo, sem responder sozinho, respeita nao perturbe, ignora spam/silenciosas). Instale jarvis-v17.apk por cima, mesma chave. Link valido ate 22/12/2026 10:39 America/Sao_Paulo; renovar a cada versao."
+  "versionCode": 18,
+  "versionName": "18.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/1157253880353184/l0im5boe5p2gttprzyv0ll4l/jarvis-v18.apk",
+  "sha256": "664d5e3afb2f0f55e26d9504298336e4c293baf6db5917c5be30524a12356a70",
+  "notes": "v18: atualizacao sozinha de verdade (confere a cada 6h, baixa sozinho com SHA conferido, so pede o toque de instalar), so minha voz (sensibilidade calibrada chamando JARVIS 3 vezes, sem prometer biometria), Artefam forte (orcamento por medidas faladas com preco por m2 salvo, clientes guardados, texto pronto para WhatsApp que ele confirma), resumo da manha falado em ~30s com horario opcional, bateria inteligente (escuta leve com tela apagada ha muito tempo, sem perder a wake word). Instale jarvis-v18.apk por cima, mesma chave. Link valido ate 22/12/2026 11:59 America/Sao_Paulo; renovar a cada versao."
 }

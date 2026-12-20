@@ -52,6 +52,8 @@ object JarvisState {
     /** True se o aparelho só tem voz compacta/robótica em português. */
     @Volatile var voiceCompact: Boolean = false
     @Volatile var voiceSource: String = "nuvem neural (padrão)"
+    /** v18: escuta leve da bateria inteligente ativa agora. */
+    @Volatile var lightListening: Boolean = false
 
     // ---------- Atualização dentro do app (v6) ----------
     @Volatile var updateStatus: String = "não verificado ainda"

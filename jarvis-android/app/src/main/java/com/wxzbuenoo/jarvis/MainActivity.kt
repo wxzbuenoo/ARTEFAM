@@ -778,6 +778,11 @@ class MainActivity : Activity() {
             "Verificar sozinho 1x por dia", Prefs.updateAutoCheck(this)
         ) { value -> Prefs.setUpdateAutoCheck(this, value) }
         updateBox.addView(updateAutoSwitch)
+        // v18: baixa sozinho, só pede o toque de instalar.
+        updateBox.addView(toggleRow(
+            "Baixar sozinho e pedir só o toque de instalar",
+            Prefs.updateAutoDownload(this)
+        ) { value -> Prefs.setUpdateAutoDownload(this, value) })
         updateBox.addView(valueText(12f).apply {
             text = "Endereço do arquivo de versão (update.json):"
             setTextColor(Color.parseColor("#8fc3de"))
@@ -1010,6 +1015,53 @@ class MainActivity : Activity() {
         giFnBox.addView(giFnRow3)
         moreBox.addView(panel("FUNÇÕES DA GI", giFnBox))
 
+        // v18: Artefam forte — preço por m², clientes e texto pronto.
+        val artefamBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        artefamBox.addView(valueText(13f).apply {
+            text = "Por voz: \"orçamento Artefam painel 2,20 por 2,52 " +
+                "para William\", \"preço do metro Artefam 900\", " +
+                "\"clientes Artefam\". Ele calcula, guarda o cliente e " +
+                "deixa o texto pronto — quem envia no WhatsApp é você."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        val priceField = EditText(this).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#e8f8ff"))
+            setHintTextColor(Color.parseColor("#4d7d99"))
+            hint = "preço por m² (ex.: 900)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            val saved = ArtefamQuotes.pricePerM2(this@MainActivity)
+            if (saved > 0) setText(saved.toInt().toString())
+        }
+        artefamBox.addView(priceField)
+        val artefamRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        artefamRow.addView(quickButton("SALVAR PREÇO DO M²", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                val v = priceField.text.toString().replace(",", ".").toDoubleOrNull()
+                if (v != null && v > 0) {
+                    ArtefamQuotes.setPricePerM2(this@MainActivity, v)
+                    Toast.makeText(this@MainActivity,
+                        "Preço salvo: ${ArtefamQuotes.money(v)} o m²",
+                        Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+        artefamRow.addView(quickButton("CLIENTES", "clientes artefam"))
+        artefamBox.addView(artefamRow)
+        val artefamRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        artefamRow2.addView(quickButton("RESUMO DA MANHÃ", "resumo da manha"))
+        artefamRow2.addView(quickButton("TEXTO NO WHATSAPP", "manda o orcamento no whatsapp"))
+        artefamBox.addView(artefamRow2)
+        val lastQuote = ArtefamQuotes.quotes(this).lastOrNull()
+        artefamBox.addView(valueText(12.5f).apply {
+            text = if (lastQuote == null) "Nenhum orçamento guardado ainda."
+                else "Último: ${ArtefamQuotes.summaryLine(lastQuote)}"
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        moreBox.addView(panel("ARTEFAM FORTE", artefamBox))
+
         memoryText = valueText(14f)
         moreBox.addView(panel("MEMÓRIA E ANOTAÇÕES", memoryText))
 
@@ -1163,6 +1215,67 @@ class MainActivity : Activity() {
             "Avisar notificação na hora", Prefs.notifyInstant(this)
         ) { value -> Prefs.setNotifyInstant(this, value) }
         modesBox.addView(notifySwitch)
+        // v18: só minha voz, resumo da manhã e bateria inteligente.
+        modesBox.addView(toggleRow(
+            "Só minha voz (sensibilidade calibrada)", Prefs.onlyMyVoice(this)
+        ) { value -> Prefs.setOnlyMyVoice(this, value) })
+        val calibRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        calibRow.addView(quickButton("CALIBRAR MINHA VOZ", "calibrar minha voz"))
+        modesBox.addView(calibRow)
+        modesBox.addView(valueText(12f).apply {
+            text = "Não é biometria: ele calibra a sensibilidade pelo " +
+                "jeito que você chama JARVIS (3 vezes) e ignora chamado " +
+                "fraco/distante. Com barulho pode recusar até você — o " +
+                "botão Falar sempre funciona."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        modesBox.addView(toggleRow(
+            "Resumo da manhã falado", Prefs.morningEnabled(this)
+        ) { value -> Prefs.setMorningEnabled(this, value) })
+        val morningField = EditText(this).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#e8f8ff"))
+            setHintTextColor(Color.parseColor("#4d7d99"))
+            hint = "horário do resumo (ex.: 7:00)"
+            setText("%d:%02d".format(Prefs.morningHour(this@MainActivity),
+                Prefs.morningMinute(this@MainActivity)))
+        }
+        modesBox.addView(morningField)
+        val morningRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        morningRow.addView(quickButton("SALVAR HORÁRIO", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                val parts = morningField.text.toString().split(":")
+                val h = parts.getOrNull(0)?.trim()?.toIntOrNull()
+                val m = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
+                if (h != null) {
+                    Prefs.setMorningTime(this@MainActivity, h, m)
+                    Prefs.setMorningEnabled(this@MainActivity, true)
+                    Toast.makeText(this@MainActivity,
+                        "Resumo da manhã às %d:%02d".format(h, m),
+                        Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+        morningRow.addView(quickButton("OUVIR AGORA", "resumo da manha"))
+        modesBox.addView(morningRow)
+        modesBox.addView(toggleRow(
+            "Bateria inteligente (escuta leve)", Prefs.smartBattery(this)
+        ) { value ->
+            Prefs.setSmartBattery(this, value)
+            if (JarvisService.running) {
+                startService(
+                    Intent(this, JarvisService::class.java)
+                        .setAction(JarvisService.ACTION_REFRESH_SETTINGS)
+                )
+            }
+        })
+        modesBox.addView(valueText(12f).apply {
+            text = "Com a tela apagada há muito tempo, a escuta fica " +
+                "leve (sessões longas, menos reinícios) sem perder o " +
+                "chamado JARVIS. Acordou, volta ao normal."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
         val notifyStatus = valueText(12.5f).apply {
             text = if (PhoneControl.notificationAccessGranted(this@MainActivity))
                 "Acesso a notificações autorizado. Quando chegar, ele " +

@@ -548,6 +548,44 @@ notificações em Mais → Modos e peça para alguém mandar mensagem:
 ele avisa na hora.
 
 
+## v18 — atualização sozinha, só minha voz, Artefam forte, resumo da manhã, bateria inteligente
+
+Lucas aprovou em 20/12/2026 as cinco melhorias sugeridas. Sem
+remover funções:
+
+- **Atualização sozinha de verdade**: confere o update.json a cada
+  6h, baixa o APK sozinho (SHA-256 conferido) e abre o instalador —
+  só o toque de instalar é do Lucas, sem link no Chrome.
+  Interruptor no painel (Mais → Atualização), ligado por padrão.
+- **Só minha voz**: sensibilidade da wake word calibrada — "JARVIS,
+  calibrar minha voz", chamar 3 vezes do jeito normal; chamado
+  fraco/distante passa a ser ignorado. Limite honesto: não é
+  biometria de voz (app comum não tem isso sem cadastro externo);
+  com barulho pode recusar até o Lucas, e o botão Falar sempre
+  funciona. Interruptor em Mais → Modos.
+- **Artefam forte**: "orçamento Artefam painel 2,20 por 2,52 para
+  William" calcula com o preço por m² salvo ("preço do metro
+  Artefam 900" uma vez), guarda cliente/medidas ("clientes
+  Artefam") e deixa texto pronto para WhatsApp — ele pergunta
+  "Abro o WhatsApp?" e quem envia é o Lucas. Painel novo em Mais.
+- **Resumo da manhã falado**: clima, tarefas de hoje, pedidos
+  pendentes, bateria baixa e atualização nova, em ~30 segundos.
+  "JARVIS, resumo da manhã" na hora, ou "resumo da manhã às 7"
+  para falar sozinho no horário (interruptor e horário no painel).
+- **Bateria inteligente**: tela apagada há 30+ min e sentinela
+  quieto = escuta leve (sessões longas, menos reinícios), sem
+  perder a wake word; acordou, volta ao normal. Interruptor em
+  Mais → Modos, ligado por padrão.
+
+Entrega: **`jarvis-v18.apk`** (versionCode 18, mesma chave debug,
+instala por cima da v17). Link válido até 22/12/2026 às 11:59
+America/Sao_Paulo; renovar a cada versão:
+https://muse.ai/files/1400109153196110/1157253880353184/l0im5boe5p2gttprzyv0ll4l/jarvis-v18.apk
+
+Teste: instale por cima e fale "JARVIS, resumo da manhã". Depois
+"JARVIS, calibrar minha voz" e chame 3 vezes.
+
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)
