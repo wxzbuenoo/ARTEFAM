@@ -70,6 +70,11 @@ object Prefs {
             .apply()
     }
 
+    /** Predefinição "Voz JARVIS" do filme (v8): grave, calma, formal. */
+    fun jarvisVoice(ctx: Context): Boolean = prefs(ctx).getBoolean("jarvis_voice", false)
+    fun setJarvisVoice(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("jarvis_voice", value).apply()
+
     // ---------- Tema / modos ----------
 
     fun armor(ctx: Context): Boolean = prefs(ctx).getBoolean("armor", false)

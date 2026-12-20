@@ -80,7 +80,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         const val EXTRA_COMMAND = "command"
         private const val CHANNEL_ID = "jarvis_plantao"
         private const val NOTIF_ID = 1
-        private const val AWAKE_WINDOW_MS = 40_000L
+        private const val AWAKE_WINDOW_MS = 60_000L
         private const val MEDIA_CHECK_MS = 700L
         // Espera o som parar de vez antes de voltar a ouvir (troca de
         // anúncio, pausa curta entre vídeos não fazem ele ligar/desligar).
@@ -232,6 +232,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             startListening()
         }
         maybeAutoCheckUpdate()
+        scheduleTaskReminders() // v8: lembretes das tarefas com hora
         if (announce) speak("JARVIS de plantão, senhor.")
     }
 
@@ -435,8 +436,17 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.addLog("JARVIS: $text")
             stopListening()
             if (ttsReady) {
-                tts?.setPitch(Prefs.voicePitch(this))
-                tts?.setSpeechRate(Prefs.voiceRate(this))
+                if (Prefs.jarvisVoice(this)) {
+                    // Voz JARVIS do filme (v8): grave, calma, formal.
+                    // Aproximação de estilo com o TTS do aparelho,
+                    // sem clonar a voz do ator.
+                    tts?.setPitch(0.62f)
+                    tts?.setSpeechRate(0.92f)
+                    pickJarvisVoice()
+                } else {
+                    tts?.setPitch(Prefs.voicePitch(this))
+                    tts?.setSpeechRate(Prefs.voiceRate(this))
+                }
                 val params = Bundle().apply {
                     putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
                 }
@@ -601,9 +611,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             // Janelas de silêncio maiores = menos reinícios e menos cortes:
             // ele pode pensar no meio da frase sem o JARVIS fechar a escuta.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 12000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
         }
         beepGuard()
         try {
@@ -960,10 +970,57 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     } + ", senhor."
                 )
             }
+            command.contains("voz jarvis") || command.contains("voz do filme") ||
+                command.contains("voz do homem de ferro") -> {
+                Prefs.setJarvisVoice(this, true)
+                speak("Pois não, senhor. Voz JARVIS ativada.")
+            }
+            command.contains("voz normal") -> {
+                Prefs.setJarvisVoice(this, false)
+                speak("Voz normal, senhor.")
+            }
+            command.contains("prepara") && command.contains("pix") -> preparePix(command)
+            command.contains("abrir inter") || command.contains("abre o inter") -> openInter()
+            // ----- Funções estilo Gi (v8, só somando) -----
+            GiFunctions.pendingExercise(this) != null &&
+                (command.startsWith("resposta ") || command.startsWith("minha resposta")) ->
+                answerPunctuation(command)
+            command.contains("pontuacao") || command.contains("exercicio de pontuar") ||
+                command == "pontuar" -> startPunctuation()
+            command.contains("resumo do dia") || command.contains("resumo de hoje") ||
+                command == "meu dia" -> resumoDoDia()
+            command.startsWith("nova tarefa ") || command.startsWith("cria tarefa ") ||
+                command.startsWith("adiciona tarefa ") || command.startsWith("tarefa ") ->
+                addTaskCommand(command)
+            command.contains("minhas tarefas") || command == "tarefas" ||
+                command.contains("tarefas de hoje") || command.contains("compromissos") ->
+                listTasks()
+            command.startsWith("conclui") || command.startsWith("concluir") ||
+                command.startsWith("termina a tarefa") || command.startsWith("feito") ->
+                completeTaskCommand(command)
+            command.contains("registra pix") || command.contains("registrar pix") ||
+                command.contains("caiu um pix") || command.contains("recebi um pix") ||
+                command.contains("recebi pix") -> registerPix(command)
+            command.contains("registra aporte") || command.contains("registrar aporte") ||
+                command.contains("investi") && command.contains("reais") ->
+                registerAporte(command)
+            command.contains("meu investimento") || command.contains("investimento do mes") ||
+                command.contains("quanto investi") || command == "investimento" ->
+                investmentSummary()
+            giShortcutText(command) != null -> {
+                val text = giShortcutText(command)!!
+                GiBridge.add(this, text)
+                JarvisState.addLog("Atalho para a Gi guardado: $text")
+                speak("Pedido para a Gi guardado, senhor. Diga envia para a Gi quando quiser mandar.")
+                maybeSendGiEndpoint()
+            }
+            command.startsWith("pesquisa ") || command.startsWith("pesquisar ") ||
+                command.startsWith("busca ") || command.startsWith("buscar ") ||
+                command.startsWith("procura ") -> webSearch(command)
             command.contains("briefing") -> briefing()
             command.contains("diagnostico") -> diagnostico()
             command.contains("comandos") || command == "ajuda" ->
-                speak("Comandos: briefing, diagnóstico, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
+                speak("Comandos: briefing, resumo do dia, tarefas, nova tarefa, conclui tarefa, registra Pix, meu investimento, prática de pontuação, pesquisa, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -1183,6 +1240,286 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             else "Pareados: " + devices.take(5).joinToString(", ") { it.name } +
                 ". Nenhum conectado, senhor."
         )
+    }
+
+    // ---------- Voz JARVIS / Prepara o Pix (v8) ----------
+
+    /** Escolhe a voz pt-BR mais grave/masculina disponível no aparelho. */
+    private fun pickJarvisVoice() {
+        try {
+            val voices = tts?.voices ?: return
+            val pt = voices.filter { it.locale?.language == "pt" }
+            val chosen = pt.firstOrNull {
+                val n = it.name.lowercase()
+                n.contains("male") || n.contains("homem") || n.contains("masculin")
+            } ?: pt.maxByOrNull { it.quality }
+            if (chosen != null) tts?.voice = chosen
+        } catch (_: Exception) { /* mantém a voz padrão */ }
+    }
+
+    /**
+     * Prepara o Pix: guarda valor/destinatário/chave, copia a chave e abre
+     * o Inter. NUNCA executa o Pix nem guarda senha — quem confirma é o
+     * Lucas, com biometria/responsável, dentro do banco.
+     */
+    private fun preparePix(command: String) {
+        val amount = parseNumbers(command).firstOrNull()
+        val key = Regex("""chave\s+(\S+)""").find(command)?.groupValues?.get(1).orEmpty()
+        val who = Regex("""(?:pra|para)\s+([a-z ]+?)(?:\s+chave|$)""")
+            .find(command)?.groupValues?.get(1)?.trim().orEmpty()
+        if (key.isNotBlank()) {
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+                cm.setPrimaryClip(
+                    android.content.ClipData.newPlainText("chave Pix", key)
+                )
+            } catch (_: Exception) { }
+        }
+        JarvisState.addLog(
+            "Pix preparado: ${amount ?: "?"} para ${who.ifBlank { "?" }}" +
+                if (key.isNotBlank()) " (chave copiada)" else ""
+        )
+        speak(
+            "Pix preparado, senhor" +
+                (if (amount != null) ": ${GiFunctions.moneyText(amount)}" else "") +
+                (if (who.isNotBlank()) " para $who" else "") +
+                (if (key.isNotBlank()) ". Chave copiada, é só colar" else "") +
+                ". Abrindo o Inter para o senhor conferir e confirmar."
+        )
+        openInter()
+    }
+
+    private fun openInter() {
+        try {
+            val launch = packageManager.getLaunchIntentForPackage("br.com.intermedium")
+            if (launch != null) {
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } else {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.bancointer.com.br"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        } catch (_: Exception) {
+            speak("Não consegui abrir o Inter, senhor.")
+        }
+    }
+
+    // ---------- Funções estilo Gi (v8) ----------
+
+    private fun addTaskCommand(command: String) {
+        var text = command
+            .removePrefix("nova tarefa ").removePrefix("cria tarefa ")
+            .removePrefix("adiciona tarefa ").removePrefix("tarefa ")
+            .trim()
+        val (clean, dueAt) = GiFunctions.extractDue(text)
+        text = clean
+        if (text.isBlank()) {
+            speak("Qual tarefa, senhor? Diga nova tarefa e o que é.")
+            return
+        }
+        val task = GiFunctions.addTask(this, text, dueAt)
+        scheduleTaskReminder(task)
+        speak("Tarefa guardada: ${task.text}${GiFunctions.dueText(task)}, senhor.")
+    }
+
+    private fun listTasks() {
+        val open = GiFunctions.openTasks(this)
+        speak(
+            if (open.isEmpty()) "Nenhuma tarefa aberta, senhor."
+            else "Tarefas: " + open.take(5).joinToString("; ") {
+                it.text + GiFunctions.dueText(it)
+            } + ", senhor."
+        )
+    }
+
+    private fun completeTaskCommand(command: String) {
+        val term = command
+            .removePrefix("conclui a tarefa ").removePrefix("conclui tarefa ")
+            .removePrefix("concluir a tarefa ").removePrefix("concluir ")
+            .removePrefix("conclui ").removePrefix("termina a tarefa ")
+            .removePrefix("feito ").removePrefix("feito")
+            .trim()
+        val done = GiFunctions.completeTask(this, term)
+        if (done != null) {
+            cancelTaskReminder(done)
+            speak("Tarefa concluída: ${done.text}, senhor.")
+        } else {
+            speak("Não achei essa tarefa aberta, senhor.")
+        }
+    }
+
+    private fun scheduleTaskReminders() {
+        GiFunctions.openTasks(this).forEach { scheduleTaskReminder(it) }
+    }
+
+    private fun scheduleTaskReminder(task: GiFunctions.Task) {
+        if (task.dueAt <= System.currentTimeMillis()) return
+        val label = "Tarefa: ${task.text}"
+        val runnable = Runnable {
+            timerRunnables.remove(label)
+            JarvisState.removeProtocol(label)
+            if (running) speak("Senhor, tarefa agora: ${task.text}.")
+        }
+        timerRunnables[label]?.let { main.removeCallbacks(it) }
+        timerRunnables[label] = runnable
+        JarvisState.removeProtocol(label)
+        JarvisState.addProtocol(label, task.dueAt)
+        main.postDelayed(runnable, task.dueAt - System.currentTimeMillis())
+    }
+
+    private fun cancelTaskReminder(task: GiFunctions.Task) {
+        val label = "Tarefa: ${task.text}"
+        timerRunnables.remove(label)?.let { main.removeCallbacks(it) }
+        JarvisState.removeProtocol(label)
+    }
+
+    /** Resumo do dia estilo Gi: curto, tudo que importa de uma vez. */
+    private fun resumoDoDia() {
+        thinking = true
+        JarvisState.mode = "PENSANDO"
+        stopListening()
+        thread(name = "jarvis-resumo") {
+            val hora = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date())
+            val parts = mutableListOf("${greeting()}, senhor. São $hora.")
+            fetchWeather()?.let { parts.add(it) }
+            val level = batteryLevel()
+            if (level >= 0) parts.add("Bateria em $level%.")
+            val protocols = synchronized(JarvisState.protocols) {
+                JarvisState.protocols.toList()
+            }
+            if (protocols.isNotEmpty()) {
+                parts.add("Protocolos ativos: ${protocols.size}.")
+            }
+            val today = GiFunctions.todayTasks(this)
+            parts.add(
+                if (today.isEmpty()) "Nenhuma tarefa para hoje."
+                else "Tarefas de hoje: " + today.take(4).joinToString("; ") {
+                    it.text + GiFunctions.dueText(it)
+                } + "."
+            )
+            val pend = GiBridge.pending(this).size
+            val waiting = GiBridge.awaiting(this).size
+            if (pend + waiting > 0) {
+                parts.add("Pedidos para a Gi: $pend pendente, $waiting aguardando resposta.")
+            }
+            val notes = Prefs.notes(this)
+            if (notes.isNotEmpty()) {
+                parts.add("Última anotação: ${notes.last()}.")
+            }
+            speak(parts.joinToString(" "))
+        }
+    }
+
+    private fun registerPix(command: String) {
+        val amount = parseNumbers(command).firstOrNull()
+        if (amount == null || amount <= 0) {
+            speak("De quanto foi o Pix, senhor? Diga registra Pix de 50 reais.")
+            return
+        }
+        val entry = GiFunctions.addMoney(this, "pix", amount)
+        val (_, tenMonth, _) = GiFunctions.monthTotals(this)
+        speak(
+            "Pix de ${GiFunctions.moneyText(amount)} registrado, senhor. " +
+                "Dez por cento para a LIG: ${GiFunctions.moneyText(entry.tenPercent)}. " +
+                "No mês, os dez por cento somam ${GiFunctions.moneyText(tenMonth)}."
+        )
+    }
+
+    private fun registerAporte(command: String) {
+        val amount = parseNumbers(command).firstOrNull()
+        if (amount == null || amount <= 0) {
+            speak("De quanto foi o aporte, senhor?")
+            return
+        }
+        GiFunctions.addMoney(this, "aporte", amount)
+        val (_, _, aportes) = GiFunctions.monthTotals(this)
+        speak(
+            "Aporte de ${GiFunctions.moneyText(amount)} registrado, senhor. " +
+                "Total do mês: ${GiFunctions.moneyText(aportes)}."
+        )
+    }
+
+    private fun investmentSummary() {
+        val (pix, ten, aportes) = GiFunctions.monthTotals(this)
+        speak(
+            if (pix == 0.0 && aportes == 0.0)
+                "Nada registrado esse mês, senhor. Diga registra Pix ou registra aporte."
+            else "Esse mês: Pix recebidos ${GiFunctions.moneyText(pix)}, " +
+                "dez por cento para a LIG ${GiFunctions.moneyText(ten)}, " +
+                "aportes ${GiFunctions.moneyText(aportes)}, senhor."
+        )
+    }
+
+    private fun startPunctuation() {
+        val exercise = GiFunctions.nextExercise(this)
+        GiFunctions.setPendingExercise(this, exercise)
+        speak(
+            "Pontue esta frase, senhor: ${exercise.spoken}. " +
+                "Responda começando com: resposta, e a frase pontuada."
+        )
+    }
+
+    private fun answerPunctuation(command: String) {
+        val exercise = GiFunctions.pendingExercise(this)
+        if (exercise == null) {
+            speak("Nenhum exercício aberto, senhor. Diga prática de pontuação.")
+            return
+        }
+        val answer = command.removePrefix("minha resposta")
+            .removePrefix("resposta").trim().removePrefix(":").trim()
+        GiFunctions.setPendingExercise(this, null)
+        // A resposta chega normalizada (sem acento); a correção confere
+        // palavras, dois-pontos, vírgulas e ponto final do que foi ouvido.
+        speak(GiFunctions.correctAnswer(exercise, answer))
+    }
+
+    /**
+     * Atalhos prontos estilo Gi: entram na fila existente da ponte (v7),
+     * sem mudar a ponte. Null se não for um atalho.
+     */
+    private fun giShortcutText(command: String): String? = when {
+        command.contains("orcamento artefam") || command.contains("orcamento da artefam") ->
+            "montar um orçamento da Artefam: " +
+                command.replace("orcamento artefam", "").replace("orcamento da artefam", "")
+                    .trim().ifBlank { "me pergunte as medidas e o móvel" }
+        command.contains("post artefam") || command.contains("post da artefam") ||
+            command.contains("postar na artefam") ->
+            "preparar o próximo post do Instagram da Artefam para minha aprovação"
+        command.contains("resumo gmail") || command.contains("resumo do gmail") ||
+            command.contains("meus emails") ->
+            "resumo do meu Gmail de hoje, sem vagas de emprego"
+        command.contains("interessados marketplace") ||
+            command.contains("interessados do marketplace") ->
+            "verificar interessados novos nos anúncios da Artefam no Marketplace"
+        else -> null
+    }
+
+    /**
+     * Busca rápida: abre a busca no navegador com a pergunta.
+     * Limite honesto: quem responde é o navegador, não o JARVIS.
+     */
+    private fun webSearch(command: String) {
+        val query = command
+            .removePrefix("pesquisa ").removePrefix("pesquisar ")
+            .removePrefix("busca ").removePrefix("buscar ")
+            .removePrefix("procura ").trim()
+        if (query.isBlank()) {
+            speak("Pesquisar o quê, senhor?")
+            return
+        }
+        try {
+            val url = "https://www.google.com/search?q=" +
+                Uri.encode(query)
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            speak("Busca aberta no navegador, senhor.")
+        } catch (_: Exception) {
+            speak("Não consegui abrir a busca, senhor.")
+        }
     }
 
     // ---------- Briefing / diagnóstico / clima ----------
@@ -1514,7 +1851,18 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         JarvisState.mode = "PENSANDO"
         stopListening()
         thread(name = "jarvis-brain") {
-            val answer = Brain.ask(question, Prefs.facts(this))
+            val ctxParts = mutableListOf<String>()
+            ctxParts.add("hora " + SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date()))
+            val lvl = batteryLevel(); if (lvl >= 0) ctxParts.add("bateria $lvl%")
+            val openT = GiFunctions.openTasks(this)
+            if (openT.isNotEmpty()) ctxParts.add("tarefas abertas: " +
+                openT.take(4).joinToString("; ") { it.text })
+            val notes = Prefs.notes(this)
+            if (notes.isNotEmpty()) ctxParts.add("anotações recentes: " +
+                notes.takeLast(3).joinToString("; "))
+            val pendGi = GiBridge.pending(this).size
+            if (pendGi > 0) ctxParts.add("$pendGi pedido(s) pendente(s) para a Gi")
+            val answer = Brain.ask(question, Prefs.facts(this), ctxParts.joinToString(". "))
             if (answer != null) {
                 JarvisState.brainStatus = "online (Kilo :free)"
                 speak(answer)

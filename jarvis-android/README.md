@@ -151,6 +151,45 @@ aplicativo fechado e a tela desligada.
   modelos de reserva e respostas de 1–2 frases. Se o serviço estiver no
   limite, ele avisa curto: "Cérebro ocupado agora, senhor."
 
+- **Funções estilo Gi (v8)**: sistema e funções parecidas com a Gi, só
+  somando, sem mudar nada do que já existia:
+  - **Tarefas**: "nova tarefa ... às 18h", "minhas tarefas",
+    "conclui a tarefa ...", painel **TAREFAS** (adicionar/concluir) e
+    aviso falado na hora marcada.
+  - **Resumo do dia**: hora, clima de Várzea Paulista, bateria,
+    protocolos, tarefas de hoje, pedidos pendentes pra Gi e última
+    anotação, curto.
+  - **Investimento (só registro)**: "registra Pix de 50 reais" calcula
+    os 10% pra LIG Liquidez e o total do mês; "registra aporte de
+    10 reais"; "meu investimento"; painel com histórico. Nunca
+    movimenta dinheiro.
+  - **Prática de pontuação**: "prática de pontuação" fala uma frase sem
+    pontuação; ele responde "resposta, ..." e o JARVIS corrige curto
+    (dois-pontos antes de lista, vírgula desnecessária, ponto final).
+  - **Atalhos pra Gi**: "orçamento Artefam", "post da Artefam",
+    "resumo do Gmail", "interessados do Marketplace" entram na fila da
+    ponte (v7), sem mudar a ponte. Painel **FUNÇÕES DA GI** com botões.
+  - **Busca rápida**: "pesquisa ..." abre a busca no navegador com a
+    pergunta (quem responde é o navegador, limite honesto).
+- **Voz JARVIS do filme (v8)**: predefinição um toque no painel ou
+  "voz jarvis" — grave, calma, formal, frases do filme ("Pois não,
+  senhor"), aproximação com o TTS do aparelho, sem clonar o ator.
+  "Voz normal" volta.
+- **Microfone sem cortes (v8)**: janela acordada de 60s, silêncio de
+  8s antes de fechar a escuta, sessão mínima de 15s, fila de fala
+  completa e anti-apito mantido.
+- **Ícone reator arc (v8)**: desenho próprio inspirado no estilo
+  (anel de luzes, triângulo no centro) com "JARVIS" no meio, adaptive
+  icon + redondo.
+- **Inteligência (v8)**: modelo gratuito maior primeiro na fila, prompt
+  com contexto (hora, bateria, tarefas, anotações, pedidos pra Gi),
+  entende gíria/comando bagunçado, lembra da conversa, timeouts mais
+  curtos para responder mais rápido.
+- **Prepara o Pix (v8)**: "prepara um Pix de 20 reais pra fulano
+  chave ..." guarda valor/destinatário, copia a chave e abre o Inter.
+  Nunca executa o Pix nem guarda senha; quem confirma é o Lucas, com
+  biometria/responsável.
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)
@@ -257,6 +296,7 @@ jarvis-android/
 │       ├── Prefs.kt               memória, anotações e ajustes salvos
 │       ├── BootReceiver.kt        religa o plantão ao ligar o celular
 │       ├── BluetoothHelper.kt     Bluetooth: estado, pareados, conectados
+│       ├── GiFunctions.kt         funções estilo Gi: tarefas, investimento, pontuação
 │       ├── GiBridge.kt            ponte com a Gi: fila de pedidos + endpoint
 │       ├── Updater.kt             atualização dentro do app (update.json)
 │       ├── UpdateFileProvider.kt  entrega o APK baixado ao instalador

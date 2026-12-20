@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "7.0",
+  "versionCode": 8,
+  "versionName": "8.0",
   "apkUrl": "",
   "sha256": "",
-  "notes": "Etapa 1 da super IA: fila de pedidos para a Gi (pede pra Gi, envia pra Gi, resposta da Gi) e painel Conexão com a Gi."
+  "notes": "Funções estilo Gi (tarefas, resumo do dia, investimento, pontuação, atalhos, busca) + voz JARVIS do filme, microfone sem cortes, ícone reator arc, inteligência melhor e prepara o Pix."
 }

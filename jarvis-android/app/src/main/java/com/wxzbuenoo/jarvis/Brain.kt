@@ -16,25 +16,30 @@ object Brain {
 
     private const val ENDPOINT = "https://ai-gateway.kilo.ai/api/v1/chat/completions"
 
+    // Maior/mais capaz primeiro; os menores são reserva rápida (v8).
     private val MODELS = listOf(
-        "liquid/lfm-3-1.7b:free",
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "kilo-auto/free"
+        "kilo-auto/free",
+        "liquid/lfm-3-1.7b:free"
     )
 
     private const val SYSTEM_PROMPT =
         "Você é o JARVIS, assistente pessoal do Lucas. Chame ele sempre de \"senhor\". " +
             "Responda em português do Brasil, em 1 ou 2 frases curtas, sem explicar o que fez " +
             "e sem oferecer próximo passo. Só explique se ele pedir explicação. " +
-            "Ele tem uma marcenaria de móveis planejados chamada Artefam, em Várzea Paulista."
+            "Ele tem uma marcenaria de móveis planejados chamada Artefam, em Várzea Paulista. " +
+            "Entenda gíria e comando falado bagunçado de adolescente de São Paulo, " +
+            "corrija pelo contexto o que o reconhecedor de voz entendeu errado, " +
+            "e lembre da conversa. Frases no estilo do filme quando couber: " +
+            "\"Pois não, senhor\", \"Às suas ordens\"."
 
     /** Histórico curto da conversa (só na memória, some ao fechar o app). */
     private val history = mutableListOf<Pair<String, String>>()
 
     /** Chamada bloqueante: chamar fora da thread principal. */
-    fun ask(question: String, facts: List<String> = emptyList()): String? {
+    fun ask(question: String, facts: List<String> = emptyList(), context: String = ""): String? {
         for (model in MODELS) {
-            val answer = tryModel(model, question, facts)
+            val answer = tryModel(model, question, facts, context)
             if (!answer.isNullOrBlank()) {
                 history.add("user" to question)
                 history.add("assistant" to answer)
@@ -45,12 +50,13 @@ object Brain {
         return null
     }
 
-    private fun tryModel(model: String, question: String, facts: List<String>): String? {
+    private fun tryModel(model: String, question: String, facts: List<String>, context: String = ""): String? {
         var conn: HttpURLConnection? = null
         return try {
-            val system = if (facts.isEmpty()) SYSTEM_PROMPT else
-                SYSTEM_PROMPT + " Fatos que o senhor pediu para lembrar: " +
-                    facts.joinToString("; ") + "."
+            var system = SYSTEM_PROMPT
+            if (facts.isNotEmpty()) system += " Fatos que o senhor pediu para lembrar: " +
+                facts.joinToString("; ") + "."
+            if (context.isNotBlank()) system += " Contexto agora: $context"
             val messages = JSONArray()
             messages.put(JSONObject().put("role", "system").put("content", system))
             for ((role, content) in history) {
@@ -61,13 +67,13 @@ object Brain {
             val body = JSONObject()
                 .put("model", model)
                 .put("messages", messages)
-                .put("max_tokens", 220)
+                .put("max_tokens", 160)
                 .toString()
 
             conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 15000
-                readTimeout = 45000
+                connectTimeout = 8000
+                readTimeout = 30000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 // Sem Authorization: modelos :free aceitam uso anônimo,

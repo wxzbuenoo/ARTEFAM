@@ -76,6 +76,9 @@ class MainActivity : Activity() {
     private lateinit var giReplyField: EditText
     private lateinit var giEndpointField: EditText
     private lateinit var giEndpointSwitch: Switch
+    private lateinit var tasksText: TextView
+    private lateinit var taskField: EditText
+    private lateinit var investText: TextView
 
     companion object {
         const val EXTRA_SHARE_GI = "share_gi"
@@ -523,6 +526,82 @@ class MainActivity : Activity() {
         giBox.addView(giEndpointField)
         rootLayout.addView(panel("CONEXÃO COM A GI", giBox))
 
+        // Funções estilo Gi (v8): tarefas, investimento, atalhos
+        val tasksBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tasksText = valueText(14f)
+        tasksBox.addView(tasksText)
+        taskField = EditText(this).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#e8f8ff"))
+            setHintTextColor(Color.parseColor("#4d7d99"))
+            hint = "nova tarefa (ex.: mandar orçamento às 18h)"
+            isSingleLine = false
+        }
+        tasksBox.addView(taskField)
+        val tasksRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tasksRow.addView(quickButton("ADICIONAR TAREFA", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                val raw = taskField.text.toString().trim()
+                if (raw.isNotBlank()) {
+                    val (text, dueAt) = GiFunctions.extractDue(raw.lowercase())
+                    GiFunctions.addTask(
+                        this@MainActivity,
+                        text.ifBlank { raw }, dueAt
+                    )
+                    taskField.setText("")
+                    refreshUi()
+                }
+            }
+        })
+        tasksRow.addView(quickButton("CONCLUIR 1ª", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                GiFunctions.completeTask(this@MainActivity, "")
+                refreshUi()
+            }
+        })
+        tasksBox.addView(tasksRow)
+        tasksBox.addView(valueText(12f).apply {
+            text = "Por voz: \"nova tarefa ... às 18h\", \"minhas tarefas\", " +
+                "\"conclui a tarefa ...\". Com hora marcada, ele avisa falando."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        rootLayout.addView(panel("TAREFAS", tasksBox))
+
+        val investBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        investText = valueText(14f)
+        investBox.addView(investText)
+        investBox.addView(valueText(12f).apply {
+            text = "Só registro, nunca movimenta dinheiro. Por voz: " +
+                "\"registra Pix de 50 reais\" (calcula os 10% pra LIG), " +
+                "\"registra aporte de 10 reais\", \"meu investimento\"."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        rootLayout.addView(panel("INVESTIMENTO (REGISTRO)", investBox))
+
+        val giFnBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        giFnBox.addView(valueText(13f).apply {
+            text = "Resumo do dia, prática de pontuação e atalhos que entram " +
+                "na fila da Gi (orçamento Artefam, post da Artefam, resumo " +
+                "do Gmail, interessados do Marketplace). Busca rápida abre " +
+                "o navegador com a pergunta."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        val giFnRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        giFnRow1.addView(quickButton("RESUMO DO DIA", "resumo do dia"))
+        giFnRow1.addView(quickButton("PONTUAÇÃO", "pratica de pontuacao"))
+        giFnBox.addView(giFnRow1)
+        val giFnRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        giFnRow2.addView(quickButton("ORÇAMENTO ARTEFAM", "orcamento artefam"))
+        giFnRow2.addView(quickButton("POST ARTEFAM", "post da artefam"))
+        giFnBox.addView(giFnRow2)
+        val giFnRow3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        giFnRow3.addView(quickButton("RESUMO GMAIL", "resumo do gmail"))
+        giFnRow3.addView(quickButton("INTERESSADOS", "interessados do marketplace"))
+        giFnBox.addView(giFnRow3)
+        rootLayout.addView(panel("FUNÇÕES DA GI", giFnBox))
+
         memoryText = valueText(14f)
         rootLayout.addView(panel("MEMÓRIA E ANOTAÇÕES", memoryText))
 
@@ -556,7 +635,30 @@ class MainActivity : Activity() {
         }
         rateBar.setOnSeekBarChangeListener(voiceListener)
         pitchBar.setOnSeekBarChangeListener(voiceListener)
+        val voicePresetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        voicePresetRow.addView(quickButton("VOZ JARVIS", "voz jarvis"))
+        voicePresetRow.addView(quickButton("VOZ NORMAL", "voz normal"))
+        voiceBox.addView(voicePresetRow)
+        voiceBox.addView(valueText(12f).apply {
+            text = "Voz JARVIS: grave, calma e formal, no estilo do filme " +
+                "(aproximação com a voz do aparelho, sem clonar o ator)."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
         rootLayout.addView(panel("AJUSTES DE VOZ", voiceBox))
+
+        // Prepara o Pix (v8): nunca executa, só prepara
+        val pixBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        pixBox.addView(valueText(13f).apply {
+            text = "Ele guarda o valor, copia a chave e abre o Inter. " +
+                "Quem confere e confirma é você, com biometria. " +
+                "Por voz: \"prepara um Pix de 20 reais pra fulano chave ...\"."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        val pixRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pixRow.addView(quickButton("ABRIR INTER", "abrir inter"))
+        pixRow.addView(quickButton("REGISTRA PIX", "meu investimento"))
+        pixBox.addView(pixRow)
+        rootLayout.addView(panel("PREPARA O PIX", pixBox))
 
         // Modos
         val modesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -870,6 +972,39 @@ class MainActivity : Activity() {
             giQueue.takeLast(5).forEach { req ->
                 append("\n• [${req.status}] ${req.text}")
                 if (req.reply.isNotBlank()) append("\n  Gi: ${req.reply}")
+            }
+        }
+
+        val openTasks = GiFunctions.openTasks(this)
+        tasksText.text = if (openTasks.isEmpty()) {
+            "nenhuma tarefa aberta"
+        } else {
+            openTasks.take(8).joinToString("\n") {
+                "• ${it.text}${GiFunctions.dueText(it)}"
+            }
+        }
+        val (pixMonth, tenMonth, aportesMonth) = GiFunctions.monthTotals(this)
+        val moneyHistory = GiFunctions.money(this).takeLast(5).reversed()
+        investText.text = buildString {
+            append("Esse mês: Pix ${GiFunctions.moneyText(pixMonth)} · ")
+            append("10% pra LIG ${GiFunctions.moneyText(tenMonth)} · ")
+            append("aportes ${GiFunctions.moneyText(aportesMonth)}")
+            if (moneyHistory.isEmpty()) {
+                append("\nsem registros ainda")
+            } else {
+                val fmt = java.text.SimpleDateFormat(
+                    "dd/MM", java.util.Locale("pt", "BR")
+                )
+                moneyHistory.forEach { e ->
+                    append(
+                        "\n• ${fmt.format(java.util.Date(e.at))} " +
+                            (if (e.kind == "pix") "Pix " else "Aporte ") +
+                            GiFunctions.moneyText(e.amount) +
+                            if (e.kind == "pix")
+                                " (10%: ${GiFunctions.moneyText(e.tenPercent)})"
+                            else ""
+                    )
+                }
             }
         }
 
