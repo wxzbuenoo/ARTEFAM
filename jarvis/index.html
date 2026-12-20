@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;min-height:100vh;background:#020b14;color:#dff6ff;font-family:Arial,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:24px;text-align:center}
+  .core{width:190px;height:190px;border-radius:50%;border:3px solid #35c4ff;box-shadow:0 0 35px #0899d6,inset 0 0 45px #0899d6;display:grid;place-items:center;font-size:30px;letter-spacing:4px;animation:pulse 2.4s infinite}
+  @keyframes pulse{50%{transform:scale(1.04);box-shadow:0 0 60px #35c4ff,inset 0 0 60px #0899d6}}
+  #status{min-height:52px;max-width:620px;font-size:19px;line-height:1.45}
+  button,input{font-size:17px;border-radius:999px;padding:14px 20px;border:1px solid #35c4ff}
+  button{background:#07324a;color:#fff;cursor:pointer} input{width:min(520px,90vw);background:#041826;color:#fff}
+  .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  small{color:#8fc9de}
+</style>
+</head>
+<body>
+  <div class="core">JARVIS</div>
+  <div id="status">Boa noite, senhor. Sistemas online. Toque no microfone e fale comigo.</div>
+  <div class="row">
+    <button id="mic">🎙️ Falar com o JARVIS</button>
+    <button id="hello">Testar voz</button>
+  </div>
+  <div class="row">
+    <input id="text" placeholder="Ou escreva um comando, senhor">
+    <button id="send">Enviar</button>
+  </div>
+  <small>Experimente: “que horas são”, “abrir YouTube”, “pesquisar móveis planejados”, “status do sistema”</small>
+<script>
+const statusEl=document.getElementById('status');
+function speak(text){
+  statusEl.textContent=text;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang='pt-BR'; u.rate=.96; u.pitch=.75;
+  const voices=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('pt'));
+  if(voices.length) u.voice=voices.find(v=>/male|mascul|daniel|ricardo/i.test(v.name))||voices[0];
+  speechSynthesis.speak(u);
+}
+function answer(raw){
+  const q=raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  const now=new Date();
+  if(q.includes('que horas')||q.includes('hora')) return speak(`São ${now.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}, senhor.`);
+  if(q.includes('que dia')||q.includes('data')) return speak(`Hoje é ${now.toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}, senhor.`);
+  if(q.includes('status')) return speak('Todos os sistemas principais estão operacionais, senhor. Energia estável, rede conectada e JARVIS à sua disposição.');
+  if(q.includes('quem e voce')||q.includes('seu nome')) return speak('Eu sou o JARVIS, seu assistente pessoal, senhor. Ainda estou na primeira versão, mas já posso ajudar com comandos, pesquisas e informações.');
+  if(q.includes('artefam')) return speak('A Artefam Móveis Planejados faz móveis sob medida: cozinhas, quartos, guarda-roupas, escritórios e closets, atendendo Jundiaí e região, senhor.');
+  if(q.includes('youtube')){speak('Abrindo o YouTube, senhor.');window.open('https://www.youtube.com','_blank');return;}
+  if(q.includes('whatsapp')){speak('Abrindo o WhatsApp, senhor.');window.open('https://web.whatsapp.com','_blank');return;}
+  if(q.includes('google')){speak('Abrindo o Google, senhor.');window.open('https://www.google.com','_blank');return;}
+  if(q.startsWith('pesquisar ')||q.startsWith('pesquisa ')){
+    const term=raw.replace(/^pesquis(ar|a)\s+/i,'');
+    speak(`Pesquisando ${term}, senhor.`);
+    window.open('https://www.google.com/search?q='+encodeURIComponent(term),'_blank');return;
+  }
+  if(q.includes('piada')) return speak('Por que o computador foi ao médico, senhor? Porque ele estava com um vírus. Peço desculpas, meu humor ainda está em calibração.');
+  if(q.includes('obrigado')) return speak('À disposição, senhor.');
+  if(q.includes('ola')||q.includes('oi')) return speak('Olá, senhor. Como posso ajudá-lo?');
+  return speak(`Entendi, senhor: “${raw}”. Ainda estou aprendendo esse comando. Na próxima versão, ligaremos um cérebro de IA para eu responder qualquer pergunta.`);
+}
+document.getElementById('hello').onclick=()=>speak('Boa noite, senhor. JARVIS online e pronto para o trabalho.');
+document.getElementById('send').onclick=()=>{const v=document.getElementById('text').value.trim();if(v)answer(v);};
+document.getElementById('text').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('send').click();});
+document.getElementById('mic').onclick=()=>{
+  const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Rec) return speak('Senhor, este navegador não liberou reconhecimento de voz. Use o Chrome ou escreva o comando abaixo.');
+  const r=new Rec(); r.lang='pt-BR'; r.interimResults=false;
+  statusEl.textContent='Ouvindo, senhor...';
+  r.onresult=e=>answer(e.results[0][0].transcript);
+  r.onerror=()=>speak('Não consegui ouvir, senhor. Verifique a permissão do microfone e tente novamente.');
+  r.start();
+};
+</script>
+</body>
+</html>
