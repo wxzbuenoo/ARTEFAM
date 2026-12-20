@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -49,6 +50,14 @@ import kotlin.concurrent.thread
  * (voz do JARVIS) — e são restaurados ao desligar, mesmo se o serviço
  * for morto (registro em Prefs). Interruptor no painel: "Silenciar apito".
  * Publica estado em JarvisState para o painel de controle.
+ *
+ * v5: não escuta outros aplicativos. Se outro app está tocando áudio/vídeo
+ * (YouTube, música, jogo), a escuta pausa sozinha e só volta quando o som
+ * para — assim o JARVIS não acorda ouvindo o vídeo. Interruptor no painel
+ * "Ignorar quando outro app toca", ligado por padrão. A detecção usa
+ * AudioManager.isMusicActive + AudioPlaybackCallback; a própria voz do
+ * JARVIS (que sai no stream de música) nunca dispara a pausa: enquanto ele
+ * fala/pensa e por uma folga curta depois, a detecção fica suspensa.
  */
 class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListener {
 
@@ -61,6 +70,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         private const val CHANNEL_ID = "jarvis_plantao"
         private const val NOTIF_ID = 1
         private const val AWAKE_WINDOW_MS = 40_000L
+        private const val MEDIA_CHECK_MS = 700L
+        // Espera o som parar de vez antes de voltar a ouvir (troca de
+        // anúncio, pausa curta entre vídeos não fazem ele ligar/desligar).
+        private const val MEDIA_RESUME_DELAY_MS = 2_500L
+        // Folga depois da própria fala: a voz do JARVIS sai no stream de
+        // música e não pode ser confundida com outro aplicativo.
+        private const val OWN_AUDIO_GRACE_MS = 2_000L
 
         @Volatile
         var running: Boolean = false
@@ -83,8 +99,19 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private var smoothedLevel = 0f
     private var permissionErrorSpoken = false
     private var pendingUtterances = 0
+    // v5: pausa enquanto outro app toca
+    private var mediaPaused = false
+    private var mediaQuietSince = 0L
+    private var ownAudioGraceUntil = 0L
+    private var playbackCallback: AudioManager.AudioPlaybackCallback? = null
     private val timerRunnables = mutableMapOf<String, Runnable>()
     private val restartRunnable = Runnable { startListening() }
+    private val mediaCheckRunnable = object : Runnable {
+        override fun run() {
+            checkOtherAppAudio()
+            if (running) main.postDelayed(this, MEDIA_CHECK_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -103,8 +130,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 return START_NOT_STICKY
             }
             ACTION_REFRESH_SETTINGS -> {
-                // Interruptor "Silenciar apito" mexido no painel.
-                if (running) applyBeepSilence()
+                // Interruptores do painel mexidos ("Silenciar apito",
+                // "Ignorar quando outro app toca").
+                if (running) {
+                    applyBeepSilence()
+                    if (!Prefs.ignoreOtherApps(this) && mediaPaused) resumeFromMediaPause()
+                    checkOtherAppAudio()
+                }
             }
             ACTION_COMMAND -> {
                 val command = intent.getStringExtra(EXTRA_COMMAND).orEmpty()
@@ -131,12 +163,18 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         JarvisState.mode = "SENTINELA"
         JarvisState.micStatus = "ok"
         JarvisState.addLog("Plantão ligado")
+        registerPlaybackCallback()
+        main.removeCallbacks(mediaCheckRunnable)
+        main.postDelayed(mediaCheckRunnable, MEDIA_CHECK_MS)
         startListening()
         if (announce) speak("JARVIS de plantão, senhor.")
     }
 
     override fun onDestroy() {
         running = false
+        mediaPaused = false
+        JarvisState.mediaPlaying = false
+        unregisterPlaybackCallback()
         speaking = false
         thinking = false
         main.removeCallbacksAndMessages(null)
@@ -212,7 +250,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             .createNotificationChannel(channel)
     }
 
-    private fun startInForeground() {
+    private fun buildNotification(text: String?): Notification {
         val openIntent = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
@@ -229,16 +267,27 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 .putExtra(EXTRA_COMMAND, "briefing"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val notification: Notification = Notification.Builder(this, CHANNEL_ID)
+        return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("JARVIS de plantão")
-            .setContentText("Chame \"JARVIS\" para falar comigo, senhor.")
+            .setContentText(text ?: "Chame \"JARVIS\" para falar comigo, senhor.")
             .setOngoing(true)
             .setContentIntent(openIntent)
             .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Briefing", briefingIntent).build())
             .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Desligar", stopIntent).build())
             .build()
+    }
 
+    private fun updateNotification(text: String?) {
+        if (!running) return
+        try {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(NOTIF_ID, buildNotification(text))
+        } catch (_: Exception) {}
+    }
+
+    private fun startInForeground() {
+        val notification = buildNotification(null)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
@@ -277,6 +326,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         main.post {
             speaking = true
             thinking = false
+            ownAudioGraceUntil = System.currentTimeMillis() + OWN_AUDIO_GRACE_MS
             JarvisState.mode = "FALANDO"
             JarvisState.lastReply = text
             JarvisState.addLog("JARVIS: $text")
@@ -304,8 +354,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             if (pendingUtterances > 0) return@post // ainda tem fala na fila
             if (!speaking) return@post
             speaking = false
+            ownAudioGraceUntil = System.currentTimeMillis() + OWN_AUDIO_GRACE_MS
             updateMode()
-            if (running) restartListening(450)
+            if (running && !mediaPaused) restartListening(450)
         }
     }
 
@@ -313,15 +364,113 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         if (!running) {
             JarvisState.mode = "DESLIGADO"
         } else if (!speaking && !thinking) {
-            JarvisState.mode =
-                if (System.currentTimeMillis() <= awakeUntil) "ACORDADO" else "SENTINELA"
+            JarvisState.mode = when {
+                mediaPaused -> "IGNORANDO"
+                System.currentTimeMillis() <= awakeUntil -> "ACORDADO"
+                else -> "SENTINELA"
+            }
         }
+    }
+
+    // ---------- v5: não escutar outros aplicativos ----------
+    // O Lucas estava no YouTube e o JARVIS ouviu o vídeo. Agora, se outro
+    // app está tocando (stream de música ativo), a escuta pausa: ele não
+    // acorda com o vídeo nem gasta microfone à toa. Quando o som para por
+    // alguns segundos, volta a ouvir sozinho. Limite honesto: o Android não
+    // diz QUAL app está tocando sem permissão extra, então a detecção é
+    // "há mídia tocando" — vale para YouTube, música e jogos. A própria voz
+    // do JARVIS sai no mesmo stream, por isso a detecção fica suspensa
+    // enquanto ele fala/pensa e por uma folga curta depois da fala.
+
+    private fun registerPlaybackCallback() {
+        if (playbackCallback != null) return
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val callback = object : AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(
+                    configs: MutableList<AudioPlaybackConfiguration>?
+                ) {
+                    // Reage na hora que um vídeo começa/para, sem esperar
+                    // o próximo ciclo de verificação.
+                    main.post { checkOtherAppAudio() }
+                }
+            }
+            am.registerAudioPlaybackCallback(callback, main)
+            playbackCallback = callback
+        } catch (_: Exception) { /* sem callback: a verificação periódica cobre */ }
+    }
+
+    private fun unregisterPlaybackCallback() {
+        val callback = playbackCallback ?: return
+        playbackCallback = null
+        try {
+            (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                .unregisterAudioPlaybackCallback(callback)
+        } catch (_: Exception) {}
+    }
+
+    private fun otherAppPlaying(): Boolean {
+        if (!Prefs.ignoreOtherApps(this)) return false
+        // Nunca confundir a própria voz (ou o cérebro pensando) com vídeo.
+        if (speaking || thinking) return false
+        if (System.currentTimeMillis() < ownAudioGraceUntil) return false
+        return try {
+            (getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun checkOtherAppAudio() {
+        if (!running) return
+        if (otherAppPlaying()) {
+            mediaQuietSince = 0L
+            if (!mediaPaused) pauseForOtherApp()
+        } else if (mediaPaused) {
+            // Só retoma depois do silêncio se confirmar: pausa curta entre
+            // vídeos/anúncios não faz a escuta ligar e desligar.
+            val now = System.currentTimeMillis()
+            if (!Prefs.ignoreOtherApps(this)) {
+                resumeFromMediaPause()
+            } else if (mediaQuietSince == 0L) {
+                mediaQuietSince = now
+            } else if (now - mediaQuietSince >= MEDIA_RESUME_DELAY_MS) {
+                resumeFromMediaPause()
+            }
+        }
+    }
+
+    private fun pauseForOtherApp() {
+        mediaPaused = true
+        mediaQuietSince = 0L
+        awakeUntil = 0L
+        JarvisState.mediaPlaying = true
+        JarvisState.hearing = false
+        JarvisState.partialHeard = ""
+        JarvisState.micLevel = 0f
+        JarvisState.micStatus = "pausado (outro app tocando)"
+        stopListening()
+        updateMode()
+        updateNotification("Outro app tocando — escuta pausada, senhor.")
+        JarvisState.addLog("Outro app tocando: escuta pausada")
+    }
+
+    private fun resumeFromMediaPause() {
+        if (!mediaPaused) return
+        mediaPaused = false
+        mediaQuietSince = 0L
+        JarvisState.mediaPlaying = false
+        JarvisState.micStatus = "ok"
+        updateMode()
+        updateNotification(null)
+        JarvisState.addLog("Som parou: escuta retomada")
+        if (running && !speaking && !thinking) restartListening(500)
     }
 
     // ---------- Escuta contínua ----------
 
     private fun startListening() {
-        if (!running || speaking || thinking || listening) return
+        if (!running || speaking || thinking || listening || mediaPaused) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             JarvisState.micStatus = "reconhecedor indisponível"
             restartListening(5_000)
@@ -389,7 +538,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private fun restartListening(delayMs: Long) {
         listening = false
         main.removeCallbacks(restartRunnable)
-        if (running && !speaking && !thinking) {
+        if (running && !speaking && !thinking && !mediaPaused) {
             main.postDelayed(restartRunnable, delayMs)
         }
     }
@@ -426,7 +575,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         listening = false
         JarvisState.hearing = false
         JarvisState.partialHeard = ""
-        if (speaking || thinking) return // eco da própria voz: ignora
+        if (speaking || thinking || mediaPaused) return // eco da própria voz: ignora
         consecutiveErrors++
         // On-device sem pacote de idioma / indisponível: troca para o
         // reconhecedor padrão de vez, sem ficar tentando o quebrado.
@@ -478,7 +627,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
-        if (speaking || thinking) return
+        if (speaking || thinking || mediaPaused) return
         val texts = partialResults
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             .orEmpty()
@@ -508,7 +657,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         listening = false
         JarvisState.hearing = false
         JarvisState.partialHeard = ""
-        if (speaking || thinking) return
+        if (speaking || thinking || mediaPaused) return
         consecutiveErrors = 0
         JarvisState.micStatus = "ok"
         val texts = results
@@ -519,7 +668,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // a primeira opção do reconhecedor nem sempre é a certa.
         val heard = texts.firstOrNull { containsWakeWord(it) } ?: texts.firstOrNull()
         if (heard != null) handleHeard(heard)
-        if (running && !speaking && !thinking) restartListening(500)
+        if (running && !speaking && !thinking && !mediaPaused) restartListening(500)
     }
 
     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -570,6 +719,21 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 (command.contains("desliga") && command.contains("plantao")) -> {
                 awakeUntil = 0
                 speak("De plantão, senhor.")
+            }
+            command.contains("ignora outros apps") ||
+                command.contains("ignorar outros apps") ||
+                command.contains("nao escuta o video") ||
+                command.contains("nao ouve o video") -> {
+                Prefs.setIgnoreOtherApps(this, true)
+                checkOtherAppAudio()
+                speak("Ignorando outros aplicativos, senhor.")
+            }
+            command.contains("escuta mesmo com video") ||
+                command.contains("ouve mesmo com video") ||
+                command.contains("pode escutar tudo") -> {
+                Prefs.setIgnoreOtherApps(this, false)
+                resumeFromMediaPause()
+                speak("Escutando tudo, senhor.")
             }
             command.contains("briefing") -> briefing()
             command.contains("diagnostico") -> diagnostico()
@@ -696,7 +860,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val level = batteryLevel()
         val mic = if (SpeechRecognizer.isRecognitionAvailable(this)) "microfone ok (${JarvisState.micEngine})" else "microfone indisponível"
         val bateria = if (level >= 0) "bateria $level%" else "bateria ilegível"
-        speak("Diagnóstico concluído: $mic, cérebro online, $bateria, senhor.")
+        val midia = if (mediaPaused) ", escuta pausada por outro aplicativo" else ""
+        speak("Diagnóstico concluído: $mic, cérebro online, $bateria$midia, senhor.")
     }
 
     private fun clima() {

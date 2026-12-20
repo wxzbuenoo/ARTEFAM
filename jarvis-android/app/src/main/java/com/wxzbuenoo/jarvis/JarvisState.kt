@@ -13,7 +13,9 @@ object JarvisState {
 
     data class Protocol(val label: String, val endsAt: Long)
 
-    @Volatile var mode: String = "DESLIGADO" // DESLIGADO | SENTINELA | ACORDADO | FALANDO | PENSANDO
+    @Volatile var mode: String = "DESLIGADO" // DESLIGADO | SENTINELA | ACORDADO | FALANDO | PENSANDO | IGNORANDO
+    /** True quando outro app está tocando e a escuta está pausada (v5). */
+    @Volatile var mediaPlaying: Boolean = false
     @Volatile var lastHeard: String = "—"
     @Volatile var lastReply: String = "—"
     @Volatile var micStatus: String = "ok"

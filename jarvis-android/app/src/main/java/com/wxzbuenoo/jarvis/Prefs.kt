@@ -101,6 +101,18 @@ object Prefs {
             .putStringSet("muted_streams", streams.map { it.toString() }.toSet())
             .apply()
 
+    // ---------- Ignorar outros aplicativos (v5) ----------
+
+    /**
+     * Ligado por padrão: quando outro app está tocando áudio/vídeo
+     * (YouTube, música, jogo), o JARVIS pausa a escuta para não ouvir o
+     * vídeo, e volta sozinho quando o som para.
+     */
+    fun ignoreOtherApps(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("ignore_other_apps", true)
+    fun setIgnoreOtherApps(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("ignore_other_apps", value).apply()
+
     // ---------- Plantão no boot ----------
 
     fun bootStart(ctx: Context): Boolean = prefs(ctx).getBoolean("boot_start", true)

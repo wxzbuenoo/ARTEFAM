@@ -33,7 +33,7 @@ import android.widget.Switch
 import android.widget.TextView
 
 /**
- * Painel de controle do JARVIS (HUD v4): fundo com grade e brilho, núcleo
+ * Painel de controle do JARVIS (HUD v5): fundo com grade e brilho, núcleo
  * animado maior reagindo ao estado e ao nível do microfone, medidor de mic
  * ao vivo, telemetria, protocolos, memória, anotações, ajustes de voz,
  * tema armadura, modo econômico, silenciar apito e plantão no boot.
@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var ecoSwitch: Switch
     private lateinit var bootSwitch: Switch
     private lateinit var beepSwitch: Switch
+    private lateinit var ignoreAppsSwitch: Switch
     private lateinit var rootLayout: LinearLayout
     private val panels = mutableListOf<LinearLayout>()
     private val labels = mutableListOf<TextView>()
@@ -332,10 +333,28 @@ class MainActivity : Activity() {
                 )
             }
         }
+        ignoreAppsSwitch = toggleRow(
+            "Ignorar quando outro app toca", Prefs.ignoreOtherApps(this)
+        ) { value ->
+            Prefs.setIgnoreOtherApps(this, value)
+            if (JarvisService.running) {
+                startService(
+                    Intent(this, JarvisService::class.java)
+                        .setAction(JarvisService.ACTION_REFRESH_SETTINGS)
+                )
+            }
+        }
         modesBox.addView(armorSwitch)
         modesBox.addView(ecoSwitch)
         modesBox.addView(bootSwitch)
         modesBox.addView(beepSwitch)
+        modesBox.addView(ignoreAppsSwitch)
+        modesBox.addView(valueText(12f).apply {
+            text = "Com isso ligado, se o YouTube ou outro app estiver " +
+                "tocando, o JARVIS pausa a escuta para não ouvir o vídeo " +
+                "e volta sozinho quando o som parar."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
         modesBox.addView(valueText(12f).apply {
             text = "Silenciar apito muta os sons de sistema/notificação " +
                 "durante o plantão (alarme e a voz do JARVIS continuam). " +
@@ -360,7 +379,7 @@ class MainActivity : Activity() {
         })
 
         rootLayout.addView(TextView(this).apply {
-            text = "JARVIS v4.0 — de plantão pelo senhor"
+            text = "JARVIS v5.0 — de plantão pelo senhor"
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#4d7d99"))
@@ -454,6 +473,7 @@ class MainActivity : Activity() {
             "ACORDADO" -> "● ACORDADO — ouvindo o senhor"
             "FALANDO" -> "● FALANDO"
             "PENSANDO" -> "● PENSANDO"
+            "IGNORANDO" -> "◐ IGNORANDO — outro app tocando"
             else -> "○ DESLIGADO"
         }
         core.mode = mode
@@ -469,10 +489,12 @@ class MainActivity : Activity() {
             mode == "ACORDADO" || JarvisState.hearing -> "MICROFONE — OUVINDO O SENHOR"
             mode == "FALANDO" -> "MICROFONE — PAUSADO (FALANDO)"
             mode == "PENSANDO" -> "MICROFONE — PAUSADO (PENSANDO)"
+            mode == "IGNORANDO" -> "MICROFONE — PAUSADO (OUTRO APP TOCANDO)"
             else -> "MICROFONE — DE PLANTÃO"
         }
         partialText.text = when {
             JarvisState.partialHeard.isNotBlank() -> "“${JarvisState.partialHeard}”"
+            mode == "IGNORANDO" -> "não estou ouvindo o vídeo, senhor"
             running && mode == "SENTINELA" -> "chame “JARVIS” para falar comigo"
             else -> ""
         }
@@ -490,7 +512,12 @@ class MainActivity : Activity() {
             append("ESTADO   $mode\n")
             append("BATERIA  ${if (level >= 0) "$level%" else "—"}\n")
             append("MIC      ${JarvisState.micStatus} (${JarvisState.micEngine})\n")
-            append("CÉREBRO  ${JarvisState.brainStatus}")
+            append("CÉREBRO  ${JarvisState.brainStatus}\n")
+            append("MÍDIA    ${when {
+                JarvisState.mediaPlaying -> "outro app tocando (escuta pausada)"
+                Prefs.ignoreOtherApps(this@MainActivity) -> "nenhum outro app tocando"
+                else -> "ignorar outros apps desligado"
+            }}")
         }
         heardText.text = JarvisState.lastHeard
         replyText.text = JarvisState.lastReply

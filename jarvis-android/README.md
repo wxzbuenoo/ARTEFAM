@@ -75,6 +75,15 @@ aplicativo fechado e a tela desligada.
   anéis segmentados contra-girando que reage ao nível real da voz,
   **medidor de microfone ao vivo** com indicação "ouvindo o senhor" e o
   texto parcial sendo ouvido, cartões com degradê e bordas luminosas.
+- **Não escuta outros apps (v5)**: se o YouTube ou outro app estiver
+  tocando áudio/vídeo, o JARVIS **pausa a escuta sozinho** para não
+  acordar ouvindo o vídeo, e volta a ouvir quando o som para (espera
+  ~2,5s de silêncio para não ligar/desligar em pausa curta entre vídeos
+  ou anúncio). O painel mostra o estado **IGNORANDO**, a notificação
+  avisa "escuta pausada", e dá para desligar no interruptor
+  **Ignorar quando outro app toca** (ligado por padrão) ou por voz:
+  "JARVIS, ignora outros apps" / "JARVIS, escuta mesmo com vídeo".
+  A própria voz do JARVIS nunca dispara a pausa.
 - **Cérebro**: perguntas gerais vão para a mesma rota gratuita da página
   (Kilo Gateway, modelos `:free`, sem chave nem cadastro), com fila de
   modelos de reserva e respostas de 1–2 frases. Se o serviço estiver no
@@ -151,6 +160,12 @@ gradle assembleDebug   # ou ./gradlew assembleDebug, se tiver o wrapper
 - **Cérebro gratuito tem limite**: os modelos `:free` do Kilo Gateway têm
   limite de uso por hora. Estourando, ele responde "cérebro ocupado" e os
   comandos locais continuam funcionando.
+- **Outro app tocando (v5)**: o Android não diz *qual* app está tocando
+  sem permissão extra, então a detecção é "há mídia tocando no aparelho"
+  (YouTube, música, jogo). Enquanto o vídeo toca, chamar "JARVIS" não
+  acorda — é o comportamento pedido; pause o vídeo ou desligue o
+  interruptor no painel para falar com ele. Um vídeo que fale "JARVIS"
+  bem no primeiro instante, antes da pausa, ainda pode acordá-lo uma vez.
 - **Privacidade**: com o plantão ligado, o microfone fica aberto e o áudio
   vai para o reconhecedor de voz do Android. As perguntas ao cérebro vão
   para o Kilo Gateway. Não fale senha nem dado sensível perto dele.
