@@ -208,6 +208,42 @@ aplicativo fechado e a tela desligada.
   voz pt-BR de alta qualidade nas configurações de TTS do Android ajuda
   muito. Sem clonar a voz do ator.
 
+- **Voz sempre ativa + painel simples (v10)**: o Lucas disse que a voz
+  não tinha mudado e pediu a voz sempre ativa e o painel mais simples.
+  Agora a voz JARVIS natural fica **sempre ligada** — reaplicada na
+  inicialização, a cada início do plantão e a cada fala, mesmo se estava
+  desligada antes ("voz normal" responde que ela fica sempre ativa). O
+  painel **AJUSTES DE VOZ** mostra **qual voz está em uso**; se o aparelho
+  só tiver voz compacta/robótica em português, ele diz isso em linguagem
+  simples e o botão **BAIXAR VOZ DE ALTA QUALIDADE** abre a tela de voz
+  (TTS) do Android para baixar a voz pt-BR de alta qualidade, que é o
+  que tira o timbre robótico. **Painel simples**: a tela principal ficou
+  limpa — núcleo, estado, microfone e botões grandes do essencial
+  (**Ligar/Desligar plantão**, **Falar agora**, **Resumo do dia**,
+  **Tarefas**, **Pedir pra Gi**) — e todo o resto (telemetria, comandos
+  rápidos, privacidade, atualização, Bluetooth, conexão com a Gi,
+  tarefas, investimento, funções da Gi, memória, ajustes de voz, Pix,
+  modos e registro) ficou recolhido em **MAIS OPÇÕES**, expansível.
+  Nada foi removido, só saiu da frente.
+
+- **Controle do celular (v10)**: o Lucas pediu "total acesso a tudo do
+  celular". Limite honesto: o Android não dá acesso total a um app comum
+  e nada aqui contorna segurança. Por voz e por botões grandes no painel
+  (**CONTROLE DO CELULAR** em Mais opções, lanterna e não perturbe também
+  na tela principal): **lanterna** liga/desliga, **não perturbe**
+  liga/desliga (permissão especial pedida na tela do sistema, explicada
+  em linguagem simples), **volume** e **brilho** (brilho pede a permissão
+  de alterar configurações), **abrir aplicativos pelo nome** ("abre o
+  YouTube"), **alarme/despertador**, **câmera**, **onde eu estou**
+  (localização só com permissão), **bateria e armazenamento**, e **ler
+  notificações só se o Lucas autorizar** o acesso nas configurações
+  (sem autorização, o JARVIS não vê notificação nenhuma). **Wi-Fi, modo
+  avião e Bluetooth**: o Android não deixa um app comum ligar direto,
+  então ele abre a tela certa para um toque do Lucas. **Ligar para
+  contato, mandar WhatsApp e SMS**: sempre abre a tela com tudo pronto
+  para ele conferir e confirmar — nunca liga nem envia sozinho.
+  Contatos/localização só são usados com a permissão dele no painel.
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)
@@ -314,6 +350,8 @@ jarvis-android/
 │       ├── Prefs.kt               memória, anotações e ajustes salvos
 │       ├── BootReceiver.kt        religa o plantão ao ligar o celular
 │       ├── BluetoothHelper.kt     Bluetooth: estado, pareados, conectados
+│       ├── PhoneControl.kt        controle do celular (lanterna, DND, apps...)
+│       ├── JarvisNotificationListener.kt  notificações (só com autorização)
 │       ├── GiFunctions.kt         funções estilo Gi: tarefas, investimento, pontuação
 │       ├── GiBridge.kt            ponte com a Gi: fila de pedidos + endpoint
 │       ├── Updater.kt             atualização dentro do app (update.json)

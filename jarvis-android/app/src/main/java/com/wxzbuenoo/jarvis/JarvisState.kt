@@ -33,6 +33,14 @@ object JarvisState {
     /** Motor de reconhecimento em uso: "no aparelho" ou "Google". */
     @Volatile var micEngine: String = "—"
 
+    // ---------- Voz JARVIS natural, sempre ativa (v10) ----------
+    /** Nome da voz do TTS escolhida e em uso agora. */
+    @Volatile var voiceName: String = "ainda não escolhida (ligue o plantão)"
+    /** Explicação simples da qualidade da voz, para o painel. */
+    @Volatile var voiceNote: String = "A voz natural fica sempre ativa."
+    /** True se o aparelho só tem voz compacta/robótica em português. */
+    @Volatile var voiceCompact: Boolean = false
+
     // ---------- Atualização dentro do app (v6) ----------
     @Volatile var updateStatus: String = "não verificado ainda"
     /** Nome da versão nova disponível, ou "" se nenhuma. */
@@ -43,6 +51,19 @@ object JarvisState {
     /** Muda a cada alteração da fila de pedidos para a Gi (v7). */
     @Volatile var giQueueVersion: Int = 0
     @Volatile var giStatus: String = "fila local pronta; envio automático desligado"
+
+    // ---------- Notificações (v10, só com autorização do Lucas) ----------
+    @Volatile var notificationsAllowed: Boolean = false
+    val notifications: MutableList<String> =
+        Collections.synchronizedList(mutableListOf())
+
+    fun addNotification(entry: String) {
+        synchronized(notifications) {
+            if (notifications.firstOrNull() == entry) return
+            notifications.add(0, entry)
+            while (notifications.size > 10) notifications.removeAt(notifications.size - 1)
+        }
+    }
 
     val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val protocols: MutableList<Protocol> = Collections.synchronizedList(mutableListOf())

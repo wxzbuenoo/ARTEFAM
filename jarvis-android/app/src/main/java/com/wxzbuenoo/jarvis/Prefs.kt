@@ -71,22 +71,24 @@ object Prefs {
     }
 
     /**
-     * Voz JARVIS natural (v9): personalidade do filme, sem voz robótica.
-     * Ligada por padrão a pedido do Lucas; "voz normal" desliga.
+     * Voz JARVIS natural (v9/v10): personalidade do filme, sem voz
+     * robótica. Na v10 o Lucas pediu ela SEMPRE ativa: não depende de
+     * ativar, e se estava desligada volta a ligar e fica. Por isso esta
+     * leitura força ligada e qualquer tentativa de desligar é ignorada.
      */
     fun jarvisVoice(ctx: Context): Boolean {
-        // v9: liga a voz natural uma vez na atualização, mesmo se a
-        // preferência antiga estava desligada. Depois, vale a escolha dele.
         val p = prefs(ctx)
-        if (!p.getBoolean("jarvis_voice_v9", false)) {
+        if (!p.getBoolean("jarvis_voice", false) ||
+            !p.getBoolean("jarvis_voice_v10", false)
+        ) {
             p.edit().putBoolean("jarvis_voice", true)
-                .putBoolean("jarvis_voice_v9", true).apply()
-            return true
+                .putBoolean("jarvis_voice_v9", true)
+                .putBoolean("jarvis_voice_v10", true).apply()
         }
-        return p.getBoolean("jarvis_voice", true)
+        return true
     }
     fun setJarvisVoice(ctx: Context, value: Boolean) =
-        prefs(ctx).edit().putBoolean("jarvis_voice", value).apply()
+        prefs(ctx).edit().putBoolean("jarvis_voice", true).apply()
 
     // ---------- Tema / modos ----------
 

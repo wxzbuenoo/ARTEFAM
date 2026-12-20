@@ -35,7 +35,9 @@ import android.widget.Switch
 import android.widget.TextView
 
 /**
- * Painel de controle do JARVIS (HUD v6): fundo com grade e brilho, núcleo
+ * Painel de controle do JARVIS (v10, simples): núcleo, estado e botões
+ * grandes do essencial na frente; o resto recolhido em MAIS OPÇÕES.
+ * (HUD v6): fundo com grade e brilho, núcleo
  * animado maior reagindo ao estado e ao nível do microfone, medidor de mic
  * ao vivo, telemetria, protocolos, memória, anotações, ajustes de voz,
  * tema armadura, modo econômico, silenciar apito e plantão no boot.
@@ -79,6 +81,12 @@ class MainActivity : Activity() {
     private lateinit var tasksText: TextView
     private lateinit var taskField: EditText
     private lateinit var investText: TextView
+    private lateinit var moreBox: LinearLayout
+    private lateinit var moreToggleButton: Button
+    private var moreExpanded = false
+    private lateinit var voiceText: TextView
+    private lateinit var appField: EditText
+    private lateinit var phoneText: TextView
 
     companion object {
         const val EXTRA_SHARE_GI = "share_gi"
@@ -173,6 +181,24 @@ class MainActivity : Activity() {
         }
     }.also { quickButtons.add(it) }
 
+    /** Botão grande do essencial, fácil de tocar rápido (v10). */
+    private fun bigButton(text: String, onClick: () -> Unit): Button =
+        Button(this).apply {
+            this.text = text
+            textSize = 15.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(accentSoft())
+            background = buttonBackground()
+            stateListAnimator = null
+            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply {
+                marginStart = dp(4); marginEnd = dp(4); topMargin = dp(10)
+            }
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                onClick()
+            }
+        }.also { quickButtons.add(it) }
+
     private fun toggleRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit): Switch =
         Switch(this).apply {
             this.text = text
@@ -259,33 +285,6 @@ class MainActivity : Activity() {
         }
         rootLayout.addView(partialText)
 
-        telemetryText = valueText(14f).apply { typeface = Typeface.MONOSPACE }
-        rootLayout.addView(panel("TELEMETRIA", telemetryText))
-
-        heardText = valueText()
-        rootLayout.addView(panel("ÚLTIMO COMANDO", heardText))
-
-        replyText = valueText()
-        rootLayout.addView(panel("ÚLTIMA RESPOSTA", replyText))
-
-        protocolsText = valueText(14f).apply { typeface = Typeface.MONOSPACE }
-        rootLayout.addView(panel("PROTOCOLOS ATIVOS", protocolsText))
-
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(quickButton("BRIEFING", "briefing"))
-        row1.addView(quickButton("DIAGNÓSTICO", "diagnostico"))
-        rootLayout.addView(row1)
-
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(quickButton("TIMER 5 MIN", "timer de 5 minutos"))
-        row2.addView(quickButton("COMANDOS", "comandos"))
-        rootLayout.addView(row2)
-
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(quickButton("CLIMA", "clima"))
-        row3.addView(quickButton("WHATSAPP ARTEFAM", "whatsapp da artefam"))
-        rootLayout.addView(row3)
-
         toggleButton = Button(this).apply {
             textSize = 17f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -301,6 +300,184 @@ class MainActivity : Activity() {
         }
         rootLayout.addView(toggleButton)
         refreshToggleBackground()
+
+        // Essencial bem na cara (v10): botões grandes, sem caçar no painel.
+        val essentialRow1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        essentialRow1.addView(bigButton("FALAR AGORA") { talkNow() })
+        essentialRow1.addView(bigButton("RESUMO DO DIA") {
+            sendCommand("resumo do dia")
+        })
+        rootLayout.addView(essentialRow1)
+        val essentialRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        essentialRow2.addView(bigButton("TAREFAS") {
+            sendCommand("minhas tarefas")
+        })
+        essentialRow2.addView(bigButton("PEDIR PRA GI") { talkNow() })
+        rootLayout.addView(essentialRow2)
+        val essentialRow3 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        essentialRow3.addView(bigButton("LANTERNA") {
+            sendCommand("lanterna")
+        })
+        essentialRow3.addView(bigButton("NÃO PERTURBE") {
+            sendCommand("ativa o nao perturbe")
+        })
+        rootLayout.addView(essentialRow3)
+        rootLayout.addView(TextView(this).apply {
+            text = "Pedir pra Gi: toque e fale \"pede pra Gi …\""
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#6fa8c4"))
+            setPadding(0, dp(8), 0, 0)
+        })
+
+        // O resto recolhido (v10): nada foi removido, só saiu da frente.
+        moreToggleButton = Button(this).apply {
+            text = "MAIS OPÇÕES  ▾"
+            textSize = 15f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(accentSoft())
+            background = buttonBackground()
+            stateListAnimator = null
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
+            ).apply { topMargin = dp(22) }
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                moreExpanded = !moreExpanded
+                moreBox.visibility = if (moreExpanded) View.VISIBLE else View.GONE
+                text = if (moreExpanded) "MAIS OPÇÕES  ▴" else "MAIS OPÇÕES  ▾"
+            }
+        }.also { quickButtons.add(it) }
+        rootLayout.addView(moreToggleButton)
+        moreBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        rootLayout.addView(moreBox)
+
+
+        telemetryText = valueText(14f).apply { typeface = Typeface.MONOSPACE }
+        moreBox.addView(panel("TELEMETRIA", telemetryText))
+
+        heardText = valueText()
+        moreBox.addView(panel("ÚLTIMO COMANDO", heardText))
+
+        replyText = valueText()
+        moreBox.addView(panel("ÚLTIMA RESPOSTA", replyText))
+
+        protocolsText = valueText(14f).apply { typeface = Typeface.MONOSPACE }
+        moreBox.addView(panel("PROTOCOLOS ATIVOS", protocolsText))
+
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row1.addView(quickButton("BRIEFING", "briefing"))
+        row1.addView(quickButton("DIAGNÓSTICO", "diagnostico"))
+        moreBox.addView(row1)
+
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(quickButton("TIMER 5 MIN", "timer de 5 minutos"))
+        row2.addView(quickButton("COMANDOS", "comandos"))
+        moreBox.addView(row2)
+
+        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row3.addView(quickButton("CLIMA", "clima"))
+        row3.addView(quickButton("WHATSAPP ARTEFAM", "whatsapp da artefam"))
+        moreBox.addView(row3)
+
+
+
+        // Controle do celular (v10): botões grandes, limites honestos.
+        val phoneBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        phoneText = valueText(13f).apply {
+            text = "Por voz: \"liga a lanterna\", \"ativa o não perturbe\", " +
+                "\"abre o YouTube\", \"volume pra 50 por cento\", " +
+                "\"onde eu estou\", \"ler notificações\". O Android não dá " +
+                "acesso total a um app: Wi-Fi, modo avião e Bluetooth abrem " +
+                "a tela para o seu toque, e ligar/mandar mensagem sempre " +
+                "para na sua confirmação — nada é enviado sozinho."
+            setTextColor(Color.parseColor("#8fc3de"))
+        }
+        phoneBox.addView(phoneText)
+        fun phoneRow(vararg buttons: Pair<String, String>): LinearLayout {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            buttons.forEach { (label, command) ->
+                row.addView(quickButton(label, command))
+            }
+            return row
+        }
+        phoneBox.addView(phoneRow(
+            "LANTERNA" to "lanterna",
+            "NÃO PERTURBE" to "ativa o nao perturbe"
+        ))
+        phoneBox.addView(phoneRow(
+            "VOLUME +" to "aumenta o volume",
+            "VOLUME −" to "abaixa o volume"
+        ))
+        phoneBox.addView(phoneRow(
+            "BRILHO +" to "aumenta o brilho",
+            "BRILHO −" to "abaixa o brilho"
+        ))
+        phoneBox.addView(phoneRow(
+            "WI-FI" to "abre o wifi",
+            "MODO AVIÃO" to "modo aviao"
+        ))
+        phoneBox.addView(phoneRow(
+            "CÂMERA" to "abre a camera",
+            "ONDE ESTOU" to "onde eu estou"
+        ))
+        phoneBox.addView(phoneRow(
+            "ALARME" to "despertador",
+            "BATERIA E ESPAÇO" to "armazenamento"
+        ))
+        phoneBox.addView(phoneRow(
+            "LIGAR" to "telefone",
+            "WHATSAPP" to "abre o whatsapp"
+        ))
+        phoneBox.addView(phoneRow(
+            "LER NOTIFICAÇÕES" to "ler notificacoes",
+            "PERMITIR NOTIFICAÇÕES" to "libera as notificacoes"
+        ))
+        appField = EditText(this).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#e8f8ff"))
+            setHintTextColor(Color.parseColor("#4d7d99"))
+            hint = "nome do aplicativo (ex.: YouTube)"
+            isSingleLine = true
+        }
+        phoneBox.addView(appField)
+        val appRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        appRow.addView(quickButton("ABRIR APLICATIVO", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                val app = appField.text.toString().trim()
+                if (app.isNotBlank()) sendCommand("abre o $app")
+            }
+        })
+        appRow.addView(quickButton("PERMITIR CONTATOS E LOCAL", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                requestPhonePermissions()
+            }
+        })
+        phoneBox.addView(appRow)
+        phoneBox.addView(valueText(12f).apply {
+            text = "Contatos e localização só são usados se você permitir " +
+                "aqui. Notificações só são lidas se você autorizar o acesso " +
+                "na tela do Android."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        moreBox.addView(panel("CONTROLE DO CELULAR", phoneBox))
 
         // Privacidade da escuta (v6): sentinela estrito ou só no botão.
         val privacyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -336,7 +513,7 @@ class MainActivity : Activity() {
             }
         })
         privacyBox.addView(talkRow)
-        rootLayout.addView(panel("PRIVACIDADE DA ESCUTA", privacyBox))
+        moreBox.addView(panel("PRIVACIDADE DA ESCUTA", privacyBox))
 
         // Atualização dentro do app (v6)
         val updateBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -400,7 +577,7 @@ class MainActivity : Activity() {
                 "o Android não deixa nenhum app se instalar sozinho."
             setTextColor(Color.parseColor("#8fc3de"))
         })
-        rootLayout.addView(panel("ATUALIZAÇÃO", updateBox))
+        moreBox.addView(panel("ATUALIZAÇÃO", updateBox))
 
         // Bluetooth (v6): estado, pareados e conectados.
         val bluetoothBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -439,7 +616,7 @@ class MainActivity : Activity() {
                 "do Android: o sistema não deixa outro app fazer isso direto."
             setTextColor(Color.parseColor("#8fc3de"))
         })
-        rootLayout.addView(panel("BLUETOOTH", bluetoothBox))
+        moreBox.addView(panel("BLUETOOTH", bluetoothBox))
 
         // Conexão com a Gi (v7, etapa 1 da super IA)
         val giBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -524,7 +701,7 @@ class MainActivity : Activity() {
             }
         }
         giBox.addView(giEndpointField)
-        rootLayout.addView(panel("CONEXÃO COM A GI", giBox))
+        moreBox.addView(panel("CONEXÃO COM A GI", giBox))
 
         // Funções estilo Gi (v8): tarefas, investimento, atalhos
         val tasksBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -567,7 +744,7 @@ class MainActivity : Activity() {
                 "\"conclui a tarefa ...\". Com hora marcada, ele avisa falando."
             setTextColor(Color.parseColor("#8fc3de"))
         })
-        rootLayout.addView(panel("TAREFAS", tasksBox))
+        moreBox.addView(panel("TAREFAS", tasksBox))
 
         val investBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         investText = valueText(14f)
@@ -578,7 +755,7 @@ class MainActivity : Activity() {
                 "\"registra aporte de 10 reais\", \"meu investimento\"."
             setTextColor(Color.parseColor("#8fc3de"))
         })
-        rootLayout.addView(panel("INVESTIMENTO (REGISTRO)", investBox))
+        moreBox.addView(panel("INVESTIMENTO (REGISTRO)", investBox))
 
         val giFnBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         giFnBox.addView(valueText(13f).apply {
@@ -600,13 +777,25 @@ class MainActivity : Activity() {
         giFnRow3.addView(quickButton("RESUMO GMAIL", "resumo do gmail"))
         giFnRow3.addView(quickButton("INTERESSADOS", "interessados do marketplace"))
         giFnBox.addView(giFnRow3)
-        rootLayout.addView(panel("FUNÇÕES DA GI", giFnBox))
+        moreBox.addView(panel("FUNÇÕES DA GI", giFnBox))
 
         memoryText = valueText(14f)
-        rootLayout.addView(panel("MEMÓRIA E ANOTAÇÕES", memoryText))
+        moreBox.addView(panel("MEMÓRIA E ANOTAÇÕES", memoryText))
 
         // Ajustes de voz
         val voiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        voiceText = valueText(14f)
+        voiceBox.addView(voiceText)
+        val voiceDownloadRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        voiceDownloadRow.addView(quickButton("BAIXAR VOZ DE ALTA QUALIDADE", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                openTtsSettings()
+            }
+        })
+        voiceBox.addView(voiceDownloadRow)
         voiceBox.addView(valueText(13f).apply { text = "Velocidade da voz" })
         val rateBar = SeekBar(this).apply {
             max = 100
@@ -637,16 +826,16 @@ class MainActivity : Activity() {
         pitchBar.setOnSeekBarChangeListener(voiceListener)
         val voicePresetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         voicePresetRow.addView(quickButton("VOZ JARVIS NATURAL", "voz jarvis natural"))
-        voicePresetRow.addView(quickButton("VOZ NORMAL", "voz normal"))
+        voicePresetRow.addView(quickButton("TESTAR A VOZ", "quem é você"))
         voiceBox.addView(voicePresetRow)
         voiceBox.addView(valueText(12f).apply {
-            text = "Voz JARVIS natural: personalidade do filme, sem voz robótica — " +
-                "usa a voz mais humanizada do aparelho, ritmo calmo e pausas " +
-                "naturais (aproximação de estilo, sem clonar o ator). " +
-                "Por voz: \"voz jarvis natural\" ou \"tira a voz robótica\"."
+            text = "Voz JARVIS natural SEMPRE ativa: personalidade do filme, " +
+                "sem voz robótica, reaplicada sozinha a cada fala. Usa a voz " +
+                "mais humanizada do aparelho, ritmo calmo e pausas naturais " +
+                "(aproximação de estilo, sem clonar o ator)."
             setTextColor(Color.parseColor("#8fc3de"))
         })
-        rootLayout.addView(panel("AJUSTES DE VOZ", voiceBox))
+        moreBox.addView(panel("AJUSTES DE VOZ", voiceBox))
 
         // Prepara o Pix (v8): nunca executa, só prepara
         val pixBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -660,7 +849,7 @@ class MainActivity : Activity() {
         pixRow.addView(quickButton("ABRIR INTER", "abrir inter"))
         pixRow.addView(quickButton("REGISTRA PIX", "meu investimento"))
         pixBox.addView(pixRow)
-        rootLayout.addView(panel("PREPARA O PIX", pixBox))
+        moreBox.addView(panel("PREPARA O PIX", pixBox))
 
         // Modos
         val modesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -712,15 +901,15 @@ class MainActivity : Activity() {
                 "Tudo volta ao normal ao desligar o plantão."
             setTextColor(Color.parseColor("#8fc3de"))
         })
-        rootLayout.addView(panel("MODOS", modesBox))
+        moreBox.addView(panel("MODOS", modesBox))
 
         logText = valueText(12.5f).apply {
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#8fc3de"))
         }
-        rootLayout.addView(panel("REGISTRO", logText))
+        moreBox.addView(panel("REGISTRO", logText))
 
-        rootLayout.addView(Button(this).apply {
+        moreBox.addView(Button(this).apply {
             text = "Liberar bateria sem restrição"
             textSize = 14f
             setTextColor(accentSoft())
@@ -887,6 +1076,8 @@ class MainActivity : Activity() {
                 else -> "ignorar outros apps desligado"
             }}")
         }
+        voiceText.text = "Voz em uso: ${JarvisState.voiceName}\n" +
+            JarvisState.voiceNote
         heardText.text = JarvisState.lastHeard
         replyText.text = JarvisState.lastReply
 
@@ -1165,6 +1356,20 @@ class MainActivity : Activity() {
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    /** Contatos + localização, só quando o Lucas toca para permitir. */
+    private fun requestPhonePermissions() {
+        val needed = mutableListOf<String>()
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) needed.add(Manifest.permission.READ_CONTACTS)
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (needed.isNotEmpty()) {
+            requestPermissions(needed.toTypedArray(), 3)
+        }
+    }
+
     private fun requestBluetoothPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) !=
@@ -1185,6 +1390,26 @@ class MainActivity : Activity() {
         }
         if (needed.isNotEmpty()) {
             requestPermissions(needed.toTypedArray(), 1)
+        }
+    }
+
+    /**
+     * Abre a tela de voz (TTS) do Android para baixar a voz pt-BR de alta
+     * qualidade — é ela que tira o timbre robótico quando o aparelho só
+     * tem voz compacta. Tenta a tela de TTS, depois a de instalar dados
+     * de voz, e por fim as configurações gerais.
+     */
+    private fun openTtsSettings() {
+        val attempts = listOf(
+            Intent("com.android.settings.TTS_SETTINGS"),
+            Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+        for (intent in attempts) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) { /* tenta a próxima */ }
         }
     }
 

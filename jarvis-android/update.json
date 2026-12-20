@@ -1,7 +1,7 @@
 {
-  "versionCode": 9,
-  "versionName": "9.0",
-  "apkUrl": "",
-  "sha256": "",
-  "notes": "Voz JARVIS natural: personalidade do filme sem voz robótica — voz mais humanizada do aparelho, ritmo calmo, pausas naturais entre frases."
+  "versionCode": 10,
+  "versionName": "10.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/1712146053878625/gclxsepld95pezwkwtqj5gag/app-debug.apk",
+  "sha256": "97c6dc756cfd91a29471ea323e01ce6e0d9cb5c885aa45de9df4caa929acc02b",
+  "notes": "Voz JARVIS natural sempre ativa, painel mais simples e controle do celular (lanterna, não perturbe, volume, brilho, abrir apps, alarme, câmera, localização, notificações com autorização). Link de download válido até 22/12/2026 de manhã; renovar a cada versão."
 }

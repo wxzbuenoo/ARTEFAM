@@ -110,6 +110,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private var smoothedLevel = 0f
     private var permissionErrorSpoken = false
     private var pendingUtterances = 0
+    private var lastVoiceName = ""
     // v5: pausa enquanto outro app toca
     private var mediaPaused = false
     // v6: teto da janela acordada — fala do ambiente não renova para sempre.
@@ -233,6 +234,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
         maybeAutoCheckUpdate()
         scheduleTaskReminders() // v8: lembretes das tarefas com hora
+        // v10: voz natural sempre ativa, reaplicada a cada início do plantão.
+        applyJarvisVoice()
         if (announce) speak("JARVIS de plantão, senhor.")
     }
 
@@ -414,8 +417,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             val result = tts?.setLanguage(Locale("pt", "BR"))
             ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
                 result != TextToSpeech.LANG_NOT_SUPPORTED
-            tts?.setPitch(Prefs.voicePitch(this))
-            tts?.setSpeechRate(Prefs.voiceRate(this))
+            // v10: voz natural sempre ativa, já na inicialização do TTS.
+            applyJarvisVoice()
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) {}
                 override fun onDone(id: String?) { onSpeechFinished() }
@@ -436,19 +439,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.addLog("JARVIS: $text")
             stopListening()
             if (ttsReady) {
-                if (Prefs.jarvisVoice(this)) {
-                    // Voz JARVIS natural (v9): personalidade do filme sem
-                    // voz robótica. O tom fica quase natural (forçar grave
-                    // demais é o que deixava robótico na v8); o caráter vem
-                    // da voz mais humanizada do aparelho, do ritmo calmo e
-                    // das pausas entre frases. Sem clonar a voz do ator.
-                    tts?.setPitch(0.90f)
-                    tts?.setSpeechRate(0.96f)
-                    pickJarvisVoice()
-                } else {
-                    tts?.setPitch(Prefs.voicePitch(this))
-                    tts?.setSpeechRate(Prefs.voiceRate(this))
-                }
+                // v10: voz JARVIS natural SEMPRE ativa, reaplicada a cada
+                // fala — não depende de o Lucas ativar nada. Personalidade
+                // do filme sem voz robótica: tom quase natural (forçar
+                // grave demais era o que soava robô na v8), ritmo calmo,
+                // voz mais humanizada do aparelho e pausas entre frases.
+                // Sem clonar a voz do ator.
+                applyJarvisVoice()
                 val params = Bundle().apply {
                     putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
                 }
@@ -997,8 +994,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 speak("Como desejar, senhor. Voz natural ativada.")
             }
             command.contains("voz normal") -> {
-                Prefs.setJarvisVoice(this, false)
-                speak("Voz normal, senhor.")
+                // v10: a voz natural fica sempre ativa, a pedido do Lucas.
+                Prefs.setJarvisVoice(this, true)
+                speak("A voz natural fica sempre ativa, senhor.")
             }
             command.contains("prepara") && command.contains("pix") -> preparePix(command)
             command.contains("abrir inter") || command.contains("abre o inter") -> openInter()
@@ -1039,9 +1037,10 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 command.startsWith("busca ") || command.startsWith("buscar ") ||
                 command.startsWith("procura ") -> webSearch(command)
             command.contains("briefing") -> briefing()
+            phoneCommand(command) -> Unit // controle do celular (v10)
             command.contains("diagnostico") -> diagnostico()
             command.contains("comandos") || command == "ajuda" ->
-                speak("Comandos: briefing, resumo do dia, tarefas, nova tarefa, conclui tarefa, registra Pix, meu investimento, prática de pontuação, pesquisa, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
+                speak("Comandos: liga a lanterna, ativa o não perturbe, abre o YouTube, volume, brilho, onde eu estou, ler notificações, briefing, resumo do dia, tarefas, nova tarefa, conclui tarefa, registra Pix, meu investimento, prática de pontuação, pesquisa, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -1272,11 +1271,47 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
      * latência baixa e nome masculino (o JARVIS do filme é um mordomo).
      * Se nada disso existir, mantém a voz padrão do aparelho.
      */
+    /**
+     * Aplica a voz JARVIS natural (v10, sempre ativa): tom quase natural,
+     * ritmo calmo e a voz pt-BR mais humanizada do aparelho. Chamado na
+     * inicialização do TTS, a cada início do plantão e a cada fala, para
+     * nunca depender de o Lucas ativar nem voltar sozinho para a voz
+     * robótica. Publica em JarvisState qual voz está em uso, para o
+     * painel mostrar — inclusive quando o aparelho só tem voz compacta.
+     */
+    private fun applyJarvisVoice() {
+        Prefs.jarvisVoice(this) // força ligada, mesmo se estava desligada
+        if (!ttsReady) {
+            JarvisState.voiceNote =
+                "A voz natural fica sempre ativa. Ligando o motor de voz…"
+            return
+        }
+        tts?.setPitch(0.90f)
+        tts?.setSpeechRate(0.96f)
+        pickJarvisVoice()
+    }
+
+    /**
+     * Escolhe a voz pt-BR mais natural/humanizada do aparelho (v9).
+     * Vozes de rede/neural do motor de TTS soam muito menos robóticas que
+     * as compactas embutidas, então elas ganham; depois vêm qualidade alta,
+     * latência baixa e nome masculino (o JARVIS do filme é um mordomo).
+     * Se nada disso existir, mantém a voz padrão e avisa no painel.
+     */
     private fun pickJarvisVoice() {
         try {
-            val voices = tts?.voices ?: return
-            val pt = voices.filter { it.locale?.language == "pt" }
-            if (pt.isEmpty()) return
+            val voices = tts?.voices
+            val pt = voices?.filter { it.locale?.language == "pt" }.orEmpty()
+            if (pt.isEmpty()) {
+                JarvisState.voiceName = tts?.voice?.name ?: "voz padrão do aparelho"
+                JarvisState.voiceCompact = true
+                JarvisState.voiceNote =
+                    "Não achei uma voz em português neste aparelho, então " +
+                    "ele usa a voz padrão, que pode soar robótica. Toque em " +
+                    "BAIXAR VOZ DE ALTA QUALIDADE e baixe a voz em " +
+                    "português (Brasil) para melhorar."
+                return
+            }
             fun score(v: android.speech.tts.Voice): Int {
                 var points = 0
                 val name = v.name.lowercase()
@@ -1305,10 +1340,28 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 ) points -= 50
                 return points
             }
-            val chosen = pt.maxByOrNull { score(it) }
-            if (chosen != null && tts?.voice?.name != chosen.name) {
-                tts?.voice = chosen
-                JarvisState.addLog("Voz natural escolhida: ${chosen.name}")
+            val chosen = pt.maxByOrNull { score(it) } ?: return
+            if (tts?.voice?.name != chosen.name) tts?.voice = chosen
+            val chosenName = chosen.name.lowercase()
+            val compact = chosenName.contains("compact") ||
+                chosenName.contains("robot") || chosenName.contains("espeak") ||
+                chosenName.contains("pico") ||
+                (!chosen.isNetworkConnectionRequired &&
+                    chosen.quality <= android.speech.tts.Voice.QUALITY_LOW)
+            JarvisState.voiceName = chosen.name
+            JarvisState.voiceCompact = compact
+            JarvisState.voiceNote = if (compact) {
+                "Só tem voz simples neste aparelho, por isso ela ainda pode " +
+                "soar um pouco robótica. Toque em BAIXAR VOZ DE ALTA " +
+                "QUALIDADE e baixe a voz em português (Brasil): é isso que " +
+                "deixa a voz de gente."
+            } else {
+                "Voz natural sempre ativa, com a voz mais humanizada " +
+                "deste aparelho."
+            }
+            if (lastVoiceName != chosen.name) {
+                lastVoiceName = chosen.name
+                JarvisState.addLog("Voz natural sempre ativa: ${chosen.name}")
             }
         } catch (_: Exception) { /* mantém a voz padrão */ }
     }
@@ -1729,12 +1782,205 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
     }
 
+
+    /**
+     * Controle do celular por voz (v10). True se o comando era disso.
+     * Limites honestos em PhoneControl: nada contorna segurança, ligar e
+     * mandar mensagem sempre param na tela de confirmação do Lucas.
+     */
+    private fun phoneCommand(command: String): Boolean {
+        val nums = parseNumbers(command)
+        when {
+            // Lanterna
+            command.contains("lanterna") -> {
+                speak(
+                    when {
+                        command.contains("desliga") || command.contains("apaga") ->
+                            PhoneControl.setTorch(this, false)
+                        command.contains("liga") || command.contains("acende") ->
+                            PhoneControl.setTorch(this, true)
+                        else -> PhoneControl.toggleTorch(this)
+                    }
+                )
+            }
+            // Não perturbe
+            command.contains("nao perturbe") -> {
+                speak(
+                    PhoneControl.setDnd(
+                        this,
+                        !(command.contains("desliga") ||
+                            command.contains("desativa") ||
+                            command.contains("tira"))
+                    )
+                )
+            }
+            // Volume
+            command.contains("volume") || command == "mais alto" ||
+                command == "mais baixo" -> {
+                val percent = if (command.contains("por cento") ||
+                    command.contains("%")
+                ) nums.firstOrNull()?.toInt() else null
+                speak(
+                    PhoneControl.volume(
+                        this,
+                        when {
+                            command.contains("maximo") -> "max"
+                            command.contains("mudo") ||
+                                command.contains("silencia") -> "mute"
+                            command.contains("abaixa") ||
+                                command.contains("diminui") ||
+                                command.contains("mais baixo") -> "down"
+                            else -> "up"
+                        },
+                        percent
+                    )
+                )
+            }
+            // Brilho
+            command.contains("brilho") -> {
+                val percent = if (command.contains("por cento"))
+                    nums.firstOrNull()?.toInt() else null
+                speak(
+                    PhoneControl.brightness(
+                        this,
+                        when {
+                            command.contains("aumenta") ||
+                                command.contains("sobe") -> true
+                            command.contains("abaixa") ||
+                                command.contains("diminui") -> false
+                            else -> null
+                        },
+                        percent
+                    )
+                )
+            }
+            // Wi-Fi / modo avião: Android não deixa direto, abre a tela
+            command.contains("wi fi") || command.contains("wifi") ->
+                speak(PhoneControl.openWifi(this))
+            command.contains("modo aviao") ->
+                speak(PhoneControl.openAirplane(this))
+            // WhatsApp/SMS com confirmação (nunca envia sozinho)
+            (command.contains("manda") || command.contains("envia") ||
+                command.contains("mensagem")) &&
+                command.contains("whatsapp") -> {
+                val (who, message) = parseMessageTarget(command, "whatsapp")
+                speak(PhoneControl.whatsapp(this, who, message))
+            }
+            (command.contains("manda") || command.contains("envia") ||
+                command.contains("mensagem")) &&
+                (command.contains("sms") || command.contains("mensagem de texto")) -> {
+                val (who, message) = parseMessageTarget(command, "sms")
+                speak(PhoneControl.sms(this, who, message))
+            }
+            // Ligar para contato (abre o discador, ele confirma)
+            command.startsWith("liga para ") || command.startsWith("ligar para ") ||
+                command.startsWith("liga pra ") || command.startsWith("ligar pra ") ||
+                command == "telefone" || command == "discador" -> {
+                val who = command.removePrefix("liga para ")
+                    .removePrefix("ligar para ").removePrefix("liga pra ")
+                    .removePrefix("ligar pra ").trim()
+                speak(PhoneControl.dial(this, who))
+            }
+            // Alarme / despertador
+            command.contains("alarme") || command.contains("despertador") -> {
+                if (nums.isEmpty()) {
+                    speak(PhoneControl.openAlarms(this))
+                } else {
+                    val hour = nums[0].toInt()
+                    val minute = when {
+                        command.contains("e meia") -> 30
+                        nums.size > 1 -> nums[1].toInt()
+                        else -> 0
+                    }
+                    speak(PhoneControl.setAlarm(this, hour, minute))
+                }
+            }
+            // Câmera / foto
+            command.contains("camera") || command.contains("tira uma foto") ||
+                command.contains("tirar foto") ->
+                speak(PhoneControl.openCamera(this))
+            // Localização
+            command.contains("onde eu estou") || command.contains("minha localizacao") ||
+                command == "localizacao" ->
+                speak(PhoneControl.whereAmI(this))
+            // Armazenamento (+ bateria)
+            command.contains("armazenamento") || command.contains("espaco livre") ||
+                command.contains("memoria do celular") -> {
+                val level = batteryLevel()
+                speak(
+                    "Bateria em $level%. ${PhoneControl.storageText()}, senhor."
+                )
+            }
+            // Notificações (só se ele autorizou)
+            command.contains("notificac") -> {
+                when {
+                    command.contains("permit") || command.contains("autoriz") ||
+                        command.contains("libera") ->
+                        speak(PhoneControl.openNotificationAccess(this))
+                    !PhoneControl.notificationAccessGranted(this) ->
+                        speak(
+                            "Ainda não tenho acesso às suas notificações, " +
+                                "senhor. Se quiser, diga: libera as " +
+                                "notificações. Aí o senhor confirma na tela."
+                        )
+                    else -> {
+                        val list = synchronized(JarvisState.notifications) {
+                            JarvisState.notifications.toList()
+                        }
+                        speak(
+                            if (list.isEmpty()) {
+                                "Nenhuma notificação nova, senhor."
+                            } else {
+                                "Suas notificações: " +
+                                    list.take(5).joinToString(". ") +
+                                    ", senhor."
+                            }
+                        )
+                    }
+                }
+            }
+            // Abrir aplicativo pelo nome ("abre o YouTube")
+            command.startsWith("abre ") || command.startsWith("abrir ") ||
+                command.startsWith("abre o ") || command.startsWith("abre a ") -> {
+                val app = command.removePrefix("abre ").removePrefix("abrir ")
+                    .trim()
+                if (app.contains("artefam")) return false // fluxo Artefam
+                speak(PhoneControl.openApp(this, app))
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    /** "manda whatsapp para fulano falando oi" -> (fulano, oi). */
+    private fun parseMessageTarget(
+        command: String, channel: String
+    ): Pair<String, String> {
+        var rest = command
+            .replace("manda", " ").replace("envia", " ")
+            .replace("mensagem de texto", " ").replace("mensagem", " ")
+            .replace(channel, " ")
+            .replace(Regex("\\s+"), " ").trim()
+        rest = rest.removePrefix("para ").removePrefix("pra ").trim()
+        val splitAt = listOf(" falando ", " dizendo ", " escrito ")
+            .map { rest.indexOf(it) }.filter { it >= 0 }.minOrNull()
+        return if (splitAt != null) {
+            val who = rest.substring(0, splitAt).trim()
+            val message = rest.substring(splitAt)
+                .replaceFirst(Regex("^ (falando|dizendo|escrito) "), "")
+                .trim()
+            who to message
+        } else {
+            rest to ""
+        }
+    }
+
     private fun diagnostico() {
         val level = batteryLevel()
         val mic = if (SpeechRecognizer.isRecognitionAvailable(this)) "microfone ok (${JarvisState.micEngine})" else "microfone indisponível"
         val bateria = if (level >= 0) "bateria $level%" else "bateria ilegível"
         val midia = if (mediaPaused) ", escuta pausada por outro aplicativo" else ""
-        speak("Diagnóstico concluído: $mic, cérebro online, $bateria$midia, $recognizerRestarts reinícios de escuta, senhor.")
+        speak("Diagnóstico concluído: $mic, cérebro online, $bateria$midia, voz natural sempre ativa (${JarvisState.voiceName}), $recognizerRestarts reinícios de escuta, senhor.")
     }
 
     private fun clima() {
