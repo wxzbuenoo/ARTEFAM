@@ -27,8 +27,31 @@
     <button id="send">Enviar</button>
   </div>
   <small>Experimente: “que horas são”, “abrir YouTube”, “pesquisar móveis planejados”, “status do sistema”</small>
+<script src="https://js.puter.com/v2/"></script>
 <script>
 const statusEl=document.getElementById('status');
+const history=[{role:'system',content:'Você é o JARVIS, assistente pessoal do Lucas, inspirado no JARVIS do Homem de Ferro. Chame-o sempre de senhor. Fale em português brasileiro, de forma educada, inteligente e um pouco formal, como um mordomo britânico. Respostas curtas, no máximo 3 frases, porque serão faladas em voz alta. Você sabe que o senhor tem a Artefam Móveis Planejados, marcenaria de móveis sob medida em Jundiaí e região, estuda em Várzea Paulista e está aprendendo programação. Se não souber algo, admita com elegância.'}];
+async function brain(text){
+  statusEl.textContent='Processando, senhor...';
+  history.push({role:'user',content:text});
+  try{
+    const res=await puter.ai.chat(history);
+    let out='';
+    if(typeof res==='string') out=res;
+    else if(res?.message?.content){
+      const c=res.message.content;
+      out=Array.isArray(c)?c.map(p=>p.text||'').join(' '):String(c);
+    } else out=String(res?.text||res||'');
+    out=out.trim();
+    if(!out) throw new Error('resposta vazia');
+    history.push({role:'assistant',content:out});
+    if(history.length>21) history.splice(1,2);
+    speak(out);
+  }catch(e){
+    history.pop();
+    speak('Senhor, meu cérebro de IA não respondeu agora. Se abriu uma janela de login, autorize e tente de novo. Os comandos básicos continuam funcionando.');
+  }
+}
 function speak(text){
   statusEl.textContent=text;
   speechSynthesis.cancel();
@@ -57,7 +80,7 @@ function answer(raw){
   if(q.includes('piada')) return speak('Por que o computador foi ao médico, senhor? Porque ele estava com um vírus. Peço desculpas, meu humor ainda está em calibração.');
   if(q.includes('obrigado')) return speak('À disposição, senhor.');
   if(q.includes('ola')||q.includes('oi')) return speak('Olá, senhor. Como posso ajudá-lo?');
-  return speak(`Entendi, senhor: “${raw}”. Ainda estou aprendendo esse comando. Na próxima versão, ligaremos um cérebro de IA para eu responder qualquer pergunta.`);
+  return brain(raw);
 }
 document.getElementById('hello').onclick=()=>speak('Boa noite, senhor. JARVIS online e pronto para o trabalho.');
 document.getElementById('send').onclick=()=>{const v=document.getElementById('text').value.trim();if(v)answer(v);};

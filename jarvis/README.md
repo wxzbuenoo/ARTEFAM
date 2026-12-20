@@ -3,6 +3,13 @@
 Assistente pessoal de voz, inspirado no JARVIS do Homem de Ferro.
 Ele chama o Lucas de **senhor**.
 
+## Versão 2 — cérebro ligado
+
+- Cérebro de IA via Puter.js (sem chave de API): responde qualquer pergunta
+- Personalidade JARVIS: chama o Lucas de senhor, respostas curtas para voz
+- Memória da conversa atual
+- Na primeira pergunta pode abrir uma janela de login do Puter; autorize para liberar
+
 ## Versão 1
 
 - Interface visual estilo núcleo de energia
