@@ -40,6 +40,7 @@ object JarvisState {
     @Volatile var voiceNote: String = "A voz natural fica sempre ativa."
     /** True se o aparelho só tem voz compacta/robótica em português. */
     @Volatile var voiceCompact: Boolean = false
+    @Volatile var voiceSource: String = "nuvem neural (padrão)"
 
     // ---------- Atualização dentro do app (v6) ----------
     @Volatile var updateStatus: String = "não verificado ainda"

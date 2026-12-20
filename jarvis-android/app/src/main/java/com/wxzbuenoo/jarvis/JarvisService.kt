@@ -429,7 +429,73 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
     }
 
+    /**
+     * v11: fala com a voz escolhida no seletor. Voz da nuvem (neural,
+     * gratuita, sem chave) é o padrão porque o aparelho só tem voz
+     * compacta/robótica; sem internet ou se a nuvem falhar, cai
+     * sozinho para o TTS do aparelho, sem cortar a resposta.
+     */
     private fun speak(text: String) {
+        val selected = Prefs.selectedVoice(this)
+        if (selected.startsWith("device:")) {
+            applySelectedDeviceVoice(selected)
+            speakDevice(text)
+            return
+        }
+        main.post {
+            speaking = true
+            thinking = false
+            ownAudioGraceUntil = System.currentTimeMillis() + OWN_AUDIO_GRACE_MS
+            JarvisState.mode = "FALANDO"
+            JarvisState.lastReply = text
+            JarvisState.addLog("JARVIS: $text")
+            stopListening()
+            val safetyMs = (25_000L + text.length * 160L).coerceAtMost(140_000L)
+            main.postDelayed({ if (speaking) { pendingUtterances = 0; onSpeechFinished() } }, safetyMs)
+            Thread {
+                var spokeAny = false
+                val chunks = splitForSpeech(text)
+                for ((index, chunk) in chunks.withIndex()) {
+                    val file = try {
+                        CloudVoice.fetch(this@JarvisService, selected, chunk)
+                    } catch (_: Exception) { null }
+                    if (file == null) break
+                    try {
+                        CloudVoice.playBlocking(file)
+                        spokeAny = true
+                    } catch (_: Exception) { break }
+                    if (index < chunks.lastIndex) {
+                        try { Thread.sleep(pauseAfter(chunk)) } catch (_: Exception) { }
+                    }
+                }
+                JarvisState.voiceSource = if (spokeAny) CloudVoice.lastSource
+                    else "aparelho (nuvem indisponível)"
+                JarvisState.voiceName = CloudVoice.labelFor(selected)
+                if (!spokeAny) {
+                    // Sem internet/nuvem fora: fala com a voz do aparelho.
+                    speaking = false
+                    speakDevice(text)
+                } else {
+                    pendingUtterances = 1
+                    onSpeechFinished()
+                }
+            }.start()
+        }
+    }
+
+    private fun applySelectedDeviceVoice(selected: String) {
+        try {
+            val name = selected.removePrefix("device:")
+            val voice = tts?.voices?.firstOrNull { it.name == name }
+            if (voice != null) {
+                tts?.voice = voice
+                JarvisState.voiceName = "Aparelho — $name"
+                JarvisState.voiceSource = "aparelho (escolhida no painel)"
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun speakDevice(text: String) {
         main.post {
             speaking = true
             thinking = false
@@ -474,6 +540,22 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 main.postDelayed({ onSpeechFinished() }, 800)
             }
         }
+    }
+
+
+    /**
+     * v11 execução silenciosa (pedido do Lucas): comando óbvio executa
+     * sem resumo e sem explicação. Só fala se falhou ou precisa dele.
+     */
+    private fun speakQuiet(result: String) {
+        val needsHim = listOf(
+            "Não consegui", "Preciso", "Não achei", "Ainda", "qual aplicativo",
+            "não tem lanterna", "Confira", "permissão"
+        ).any { result.contains(it, ignoreCase = true) }
+        JarvisState.lastReply = result
+        JarvisState.addLog("JARVIS: $result")
+        if (needsHim) speak(result)
+        else if (running && !mediaPaused) restartListening(350)
     }
 
     private fun onSpeechFinished() {
@@ -931,13 +1013,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     speak("Confirmando para ligar o Bluetooth, senhor.")
                 } else {
                     BluetoothHelper.openSettings(this)
-                    speak("Bluetooth aberto, senhor. Toque no aparelho.")
+                    speak("Toque no aparelho, senhor.")
                 }
             }
             command.contains("desconectar bluetooth") ||
                 command.contains("desliga o bluetooth") -> {
                 BluetoothHelper.openSettings(this)
-                speak("Bluetooth aberto, senhor. Toque no aparelho para desconectar.")
+                speak("Toque no aparelho, senhor.")
             }
             // Ponte com a Gi (v7): fila local de pedidos.
             giRequestText(command) != null -> {
@@ -985,13 +1067,25 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     } + ", senhor."
                 )
             }
+            command.contains("mudar a voz") || command.contains("trocar a voz") ||
+                command.contains("muda a voz") || command.contains("outra voz") -> {
+                // v11: abre o app no painel, onde fica o seletor de vozes.
+                try {
+                    startActivity(
+                        Intent(this, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            .putExtra("abrir_voz", true)
+                    )
+                } catch (_: Exception) { }
+speak("Seletor aberto, senhor.")
+            }
             command.contains("voz jarvis") || command.contains("voz do filme") ||
                 command.contains("voz do homem de ferro") ||
                 command.contains("voz natural") ||
                 command.contains("tira a voz robotica") ||
                 command.contains("sem voz de robo") -> {
                 Prefs.setJarvisVoice(this, true)
-                speak("Como desejar, senhor. Voz natural ativada.")
+                speak("Feito, senhor.")
             }
             command.contains("voz normal") -> {
                 // v10: a voz natural fica sempre ativa, a pedido do Lucas.
@@ -1030,7 +1124,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 val text = giShortcutText(command)!!
                 GiBridge.add(this, text)
                 JarvisState.addLog("Atalho para a Gi guardado: $text")
-                speak("Pedido para a Gi guardado, senhor. Diga envia para a Gi quando quiser mandar.")
+                speak("Guardado, senhor.")
                 maybeSendGiEndpoint()
             }
             command.startsWith("pesquisa ") || command.startsWith("pesquisar ") ||
@@ -1459,7 +1553,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
         val task = GiFunctions.addTask(this, text, dueAt)
         scheduleTaskReminder(task)
-        speak("Tarefa guardada: ${task.text}${GiFunctions.dueText(task)}, senhor.")
+        speak("Guardada, senhor.")
     }
 
     private fun listTasks() {
@@ -1482,7 +1576,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val done = GiFunctions.completeTask(this, term)
         if (done != null) {
             cancelTaskReminder(done)
-            speak("Tarefa concluída: ${done.text}, senhor.")
+            speak("Feito, senhor.")
         } else {
             speak("Não achei essa tarefa aberta, senhor.")
         }
@@ -1654,7 +1748,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 Intent(Intent.ACTION_VIEW, Uri.parse(url))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
-            speak("Busca aberta no navegador, senhor.")
+            speakQuiet("Busca aberta, senhor.")
         } catch (_: Exception) {
             speak("Não consegui abrir a busca, senhor.")
         }
@@ -1793,7 +1887,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         when {
             // Lanterna
             command.contains("lanterna") -> {
-                speak(
+                speakQuiet(
                     when {
                         command.contains("desliga") || command.contains("apaga") ->
                             PhoneControl.setTorch(this, false)
@@ -1805,7 +1899,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             }
             // Não perturbe
             command.contains("nao perturbe") -> {
-                speak(
+                speakQuiet(
                     PhoneControl.setDnd(
                         this,
                         !(command.contains("desliga") ||
@@ -1820,7 +1914,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 val percent = if (command.contains("por cento") ||
                     command.contains("%")
                 ) nums.firstOrNull()?.toInt() else null
-                speak(
+                speakQuiet(
                     PhoneControl.volume(
                         this,
                         when {
@@ -1840,7 +1934,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             command.contains("brilho") -> {
                 val percent = if (command.contains("por cento"))
                     nums.firstOrNull()?.toInt() else null
-                speak(
+                speakQuiet(
                     PhoneControl.brightness(
                         this,
                         when {
@@ -1856,9 +1950,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             }
             // Wi-Fi / modo avião: Android não deixa direto, abre a tela
             command.contains("wi fi") || command.contains("wifi") ->
-                speak(PhoneControl.openWifi(this))
+                speakQuiet(PhoneControl.openWifi(this))
             command.contains("modo aviao") ->
-                speak(PhoneControl.openAirplane(this))
+                speakQuiet(PhoneControl.openAirplane(this))
             // WhatsApp/SMS com confirmação (nunca envia sozinho)
             (command.contains("manda") || command.contains("envia") ||
                 command.contains("mensagem")) &&
@@ -1884,7 +1978,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             // Alarme / despertador
             command.contains("alarme") || command.contains("despertador") -> {
                 if (nums.isEmpty()) {
-                    speak(PhoneControl.openAlarms(this))
+                    speakQuiet(PhoneControl.openAlarms(this))
                 } else {
                     val hour = nums[0].toInt()
                     val minute = when {
@@ -1892,13 +1986,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                         nums.size > 1 -> nums[1].toInt()
                         else -> 0
                     }
-                    speak(PhoneControl.setAlarm(this, hour, minute))
+                    speakQuiet(PhoneControl.setAlarm(this, hour, minute))
                 }
             }
             // Câmera / foto
             command.contains("camera") || command.contains("tira uma foto") ||
                 command.contains("tirar foto") ->
-                speak(PhoneControl.openCamera(this))
+                speakQuiet(PhoneControl.openCamera(this))
             // Localização
             command.contains("onde eu estou") || command.contains("minha localizacao") ||
                 command == "localizacao" ->
@@ -1945,7 +2039,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 val app = command.removePrefix("abre ").removePrefix("abrir ")
                     .trim()
                 if (app.contains("artefam")) return false // fluxo Artefam
-                speak(PhoneControl.openApp(this, app))
+                speakQuiet(PhoneControl.openApp(this, app))
             }
             else -> return false
         }

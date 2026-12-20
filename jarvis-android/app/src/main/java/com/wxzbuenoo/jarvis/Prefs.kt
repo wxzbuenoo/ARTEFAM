@@ -90,6 +90,18 @@ object Prefs {
     fun setJarvisVoice(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("jarvis_voice", true).apply()
 
+    /**
+     * v11: voz escolhida pelo Lucas no seletor do painel
+     * ("cloud:antonio", "cloud:google", "device:<nome>"...).
+     * Salva e reaplicada sempre, em toda fala.
+     */
+    fun selectedVoice(ctx: Context): String =
+        prefs(ctx).getString("selected_voice", CloudVoice.DEFAULT_VOICE)
+            ?: CloudVoice.DEFAULT_VOICE
+
+    fun setSelectedVoice(ctx: Context, id: String) =
+        prefs(ctx).edit().putString("selected_voice", id).apply()
+
     // ---------- Tema / modos ----------
 
     fun armor(ctx: Context): Boolean = prefs(ctx).getBoolean("armor", false)

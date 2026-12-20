@@ -1,7 +1,7 @@
 {
-  "versionCode": 10,
-  "versionName": "10.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1712146053878625/gclxsepld95pezwkwtqj5gag/app-debug.apk",
-  "sha256": "97c6dc756cfd91a29471ea323e01ce6e0d9cb5c885aa45de9df4caa929acc02b",
-  "notes": "Voz JARVIS natural sempre ativa, painel mais simples e controle do celular (lanterna, não perturbe, volume, brilho, abrir apps, alarme, câmera, localização, notificações com autorização). Link de download válido até 22/12/2026 de manhã; renovar a cada versão."
+  "versionCode": 11,
+  "versionName": "11.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/1162484173252759/h34moihnp84o4kvv3gplh0jp/app-debug.apk",
+  "sha256": "ea4014ac6138edf3ce99eca543cde429dd4d40d9c212028ce92cc7a48dd3ee58",
+  "notes": "Voz neural de verdade na nuvem (Antônio, masculina) com seletor de vozes e prévia no painel, cache local e reserva automática para a voz do aparelho sem internet. Execução silenciosa: comando óbvio sem resumo nem explicação. Link válido até 22/12/2026 de manhã; renovar a cada versão."
 }

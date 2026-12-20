@@ -244,6 +244,38 @@ aplicativo fechado e a tela desligada.
   para ele conferir e confirmar — nunca liga nem envia sozinho.
   Contatos/localização só são usados com a permissão dele no painel.
 
+## v11 — voz neural na nuvem, seletor de vozes e execução silenciosa
+
+O Lucas reportou que a voz continuava robótica: o aparelho dele só tem
+voz compacta no TTS. A v11 ataca a causa com **voz neural de verdade na
+nuvem, gratuita e sem chave/cadastro** (`CloudVoice.kt`):
+
+- Padrão: **Antônio** (pt-BR-AntonioNeural), voz masculina neural do
+  serviço gratuito de leitura do Microsoft Edge, com ritmo calmo e tom
+  levemente grave — personalidade do JARVIS do filme, sem clonar ator.
+- Reserva automática, nesta ordem: voz natural pt-BR do Google
+  Translate TTS (também sem chave) e, sem internet ou se a nuvem
+  falhar, o TTS do aparelho. Nada trava e nenhuma resposta é cortada.
+- **Cache local** das frases em mp3: confirmações comuns falam na hora
+  e até sem internet depois da primeira vez.
+- Só o texto da frase falada sai do aparelho, para o serviço de voz.
+  Limite honesto: voz da nuvem precisa de internet e pode ter um
+  pequeno atraso na primeira vez de cada frase; o painel mostra quem
+  está falando (nuvem ou aparelho).
+- **Seletor de vozes** (pedido do Lucas): em Mais opções → Ajustes de
+  voz, lista de vozes da nuvem (Antônio, Francisca, Thalita, Duarte,
+  Raquel, Google) e das vozes em português do aparelho. Tocar numa voz
+  toca a prévia ("Pois não, senhor. Esta é a minha voz."); **USAR ESTA
+  VOZ** salva a escolha, reaplicada em toda fala. Por voz:
+  **"mudar a voz"** abre o painel no seletor.
+- **Execução silenciosa** (pedido do Lucas): comando óbvio (lanterna,
+  não perturbe, abrir app, volume, brilho, câmera, alarme) executa
+  **sem resumo e sem explicação** — no máximo silêncio. Só fala quando
+  ele pede informação (resumo do dia, clima, tarefas, pergunta) ou
+  quando algo falha/precisa dele. Cérebro instruído a responder em no
+  máximo 1 frase curta, sem recapitular o pedido dele.
+
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)

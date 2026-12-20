@@ -33,6 +33,9 @@ import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 
 /**
  * Painel de controle do JARVIS (v10, simples): núcleo, estado e botões
@@ -82,6 +85,8 @@ class MainActivity : Activity() {
     private lateinit var taskField: EditText
     private lateinit var investText: TextView
     private lateinit var moreBox: LinearLayout
+    private var previewTts: TextToSpeech? = null
+    private lateinit var deviceVoiceBox: LinearLayout
     private lateinit var moreToggleButton: Button
     private var moreExpanded = false
     private lateinit var voiceText: TextView
@@ -786,6 +791,32 @@ class MainActivity : Activity() {
         val voiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         voiceText = valueText(14f)
         voiceBox.addView(voiceText)
+        // v11: seletor de vozes — tocar ouve a prévia, USAR salva a escolha.
+        voiceBox.addView(valueText(13f).apply {
+            text = "SELETOR DE VOZES — toque numa voz para ouvir, " +
+                "depois em USAR ESTA VOZ. A escolha fica salva. " +
+                "Por voz: \"mudar a voz\"."
+        })
+        for (option in CloudVoice.CLOUD_VOICES) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(quickButton(option.label, "").apply {
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    previewCloudVoice(option.id)
+                }
+            })
+            row.addView(quickButton("USAR ESTA VOZ", "").apply {
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    useVoice(option.id)
+                }
+            })
+            voiceBox.addView(row)
+        }
+        voiceBox.addView(valueText(13f).apply { text = "Vozes deste aparelho:" })
+        deviceVoiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        voiceBox.addView(deviceVoiceBox)
+        loadDeviceVoices()
         val voiceDownloadRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -971,6 +1002,10 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra(EXTRA_SHARE_GI, false) == true) {
             main.postDelayed({ shareGiRequests() }, 400)
         }
+        if (intent?.getBooleanExtra("abrir_voz", false) == true) {
+            moreExpanded = true
+            moreBox.visibility = View.VISIBLE
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -978,6 +1013,10 @@ class MainActivity : Activity() {
         setIntent(intent)
         if (intent?.getBooleanExtra(EXTRA_SHARE_GI, false) == true) {
             main.postDelayed({ shareGiRequests() }, 300)
+        }
+        if (intent?.getBooleanExtra("abrir_voz", false) == true) {
+            moreExpanded = true
+            moreBox.visibility = View.VISIBLE
         }
     }
 
@@ -1076,8 +1115,9 @@ class MainActivity : Activity() {
                 else -> "ignorar outros apps desligado"
             }}")
         }
-        voiceText.text = "Voz em uso: ${JarvisState.voiceName}\n" +
-            JarvisState.voiceNote
+        voiceText.text = "Voz escolhida: ${CloudVoice.labelFor(Prefs.selectedVoice(this))}\n" +
+            "Falando agora por: ${JarvisState.voiceSource}\n" +
+            "Voz em uso: ${JarvisState.voiceName}\n" + JarvisState.voiceNote
         heardText.text = JarvisState.lastHeard
         replyText.text = JarvisState.lastReply
 
@@ -1390,6 +1430,87 @@ class MainActivity : Activity() {
         }
         if (needed.isNotEmpty()) {
             requestPermissions(needed.toTypedArray(), 1)
+        }
+    }
+
+
+    /** v11: prévia da voz da nuvem ao tocar nela no seletor. */
+    private fun previewCloudVoice(id: String) {
+        Toast.makeText(this, "Buscando a prévia…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val file = try {
+                CloudVoice.fetch(this, id, CloudVoice.PREVIEW_TEXT)
+            } catch (_: Exception) { null }
+            if (file != null) {
+                try { CloudVoice.playBlocking(file) } catch (_: Exception) { }
+            } else {
+                main.post {
+                    Toast.makeText(
+                        this,
+                        "Sem internet para a prévia agora.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }.start()
+    }
+
+    /** v11: salva a voz escolhida; vale para toda fala, sempre. */
+    private fun useVoice(id: String) {
+        Prefs.setSelectedVoice(this, id)
+        JarvisState.voiceName = CloudVoice.labelFor(id)
+        Toast.makeText(
+            this, "Voz salva: ${CloudVoice.labelFor(id)}", Toast.LENGTH_SHORT
+        ).show()
+        sendCommand("status")
+    }
+
+    /** v11: lista as vozes pt do aparelho no seletor, com prévia. */
+    private fun loadDeviceVoices() {
+        previewTts = TextToSpeech(this) { status ->
+            if (status != TextToSpeech.SUCCESS) return@TextToSpeech
+            main.post {
+                try {
+                    previewTts?.language = Locale("pt", "BR")
+                    val voices = previewTts?.voices
+                        ?.filter { it.locale?.language == "pt" }
+                        ?.sortedBy { it.name }
+                        .orEmpty()
+                    if (voices.isEmpty()) {
+                        deviceVoiceBox.addView(valueText(13f).apply {
+                            text = "Nenhuma voz em português neste aparelho."
+                        })
+                    }
+                    for (voice in voices.take(12)) {
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                        }
+                        row.addView(quickButton(voice.name, "").apply {
+                            setOnClickListener {
+                                it.performHapticFeedback(
+                                    HapticFeedbackConstants.VIRTUAL_KEY
+                                )
+                                try {
+                                    previewTts?.voice = voice
+                                    previewTts?.speak(
+                                        CloudVoice.PREVIEW_TEXT,
+                                        TextToSpeech.QUEUE_FLUSH, null, "preview"
+                                    )
+                                } catch (_: Exception) { }
+                            }
+                        })
+                        row.addView(quickButton("USAR ESTA VOZ", "").apply {
+                            setOnClickListener {
+                                it.performHapticFeedback(
+                                    HapticFeedbackConstants.VIRTUAL_KEY
+                                )
+                                useVoice("device:" + voice.name)
+                            }
+                        })
+                        deviceVoiceBox.addView(row)
+                    }
+                } catch (_: Exception) { }
+            }
         }
     }
 

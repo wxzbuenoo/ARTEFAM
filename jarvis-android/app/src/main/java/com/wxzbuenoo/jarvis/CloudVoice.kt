@@ -1,0 +1,296 @@
+package com.wxzbuenoo.jarvis
+
+import android.content.Context
+import android.media.MediaPlayer
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import javax.net.ssl.SSLSocketFactory
+
+/**
+ * v11: voz neural de verdade na nuvem, gratuita e sem chave/cadastro,
+ * porque o TTS do aparelho do Lucas só tem voz compacta (robótica).
+ *
+ * Ordem de tentativa por frase:
+ *  1. Microsoft Edge Read Aloud (voz neural pt-BR masculina "Antônio"
+ *     por padrão; é o mesmo serviço gratuito do navegador Edge, sem
+ *     conta e sem chave do Lucas).
+ *  2. Google Translate TTS (voz natural pt-BR, também sem chave).
+ *  3. Quem chama cai para o TTS do aparelho (sem internet/falha).
+ *
+ * Só o texto da frase falada sai do aparelho, para o serviço de voz.
+ * Frases repetidas ficam em cache local (mp3), então confirmações
+ * comuns falam na hora e até sem internet depois da primeira vez.
+ */
+object CloudVoice {
+
+    data class VoiceOption(val id: String, val label: String, val edgeVoice: String?)
+
+    /** Vozes da nuvem oferecidas no seletor do painel. */
+    val CLOUD_VOICES = listOf(
+        VoiceOption("cloud:antonio", "Antônio — masculina neural (padrão JARVIS)", "pt-BR-AntonioNeural"),
+        VoiceOption("cloud:francisca", "Francisca — feminina neural", "pt-BR-FranciscaNeural"),
+        VoiceOption("cloud:thalita", "Thalita — feminina neural", "pt-BR-ThalitaMultilingualNeural"),
+        VoiceOption("cloud:duarte", "Duarte — masculina neural (Portugal)", "pt-PT-DuarteNeural"),
+        VoiceOption("cloud:raquel", "Raquel — feminina neural (Portugal)", "pt-PT-RaquelNeural"),
+        VoiceOption("cloud:google", "Google — voz natural pt-BR", null)
+    )
+
+    const val DEFAULT_VOICE = "cloud:antonio"
+    const val PREVIEW_TEXT = "Pois não, senhor. Esta é a minha voz."
+
+    @Volatile var lastSource: String = "ainda não falou nesta sessão"
+
+    fun labelFor(id: String): String =
+        CLOUD_VOICES.firstOrNull { it.id == id }?.label
+            ?: if (id.startsWith("device:")) "Aparelho — ${id.removePrefix("device:")}"
+            else "Antônio — masculina neural (padrão JARVIS)"
+
+    private fun cacheFile(ctx: Context, voiceId: String, text: String): File {
+        val dir = File(ctx.cacheDir, "cloudvoice").apply { mkdirs() }
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest("$voiceId|$text".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(dir, "$hash.mp3")
+    }
+
+    /**
+     * Busca o mp3 da frase (cache primeiro). Retorna null se nuvem
+     * indisponível — quem chama usa o TTS do aparelho.
+     * Deve rodar fora da thread principal.
+     */
+    fun fetch(ctx: Context, voiceId: String, text: String): File? {
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        val cached = cacheFile(ctx, voiceId, clean)
+        if (cached.exists() && cached.length() > 1000) {
+            lastSource = "nuvem (cache no aparelho)"
+            return cached
+        }
+        val option = CLOUD_VOICES.firstOrNull { it.id == voiceId }
+            ?: CLOUD_VOICES.first()
+        var bytes: ByteArray? = null
+        if (option.edgeVoice != null) {
+            bytes = try { edgeTts(option.edgeVoice, clean) } catch (_: Exception) { null }
+            if (bytes != null) lastSource = "nuvem neural (${option.label.substringBefore(" —")})"
+        }
+        if (bytes == null) {
+            bytes = try { googleTts(clean) } catch (_: Exception) { null }
+            if (bytes != null) lastSource = "nuvem Google (voz natural)"
+        }
+        if (bytes == null || bytes.size < 1000) return null
+        return try {
+            cached.writeBytes(bytes)
+            pruneCache(cached.parentFile)
+            cached
+        } catch (_: Exception) { null }
+    }
+
+    private fun pruneCache(dir: File?) {
+        try {
+            val files = dir?.listFiles()?.sortedBy { it.lastModified() } ?: return
+            if (files.size > 120) files.take(files.size - 120).forEach { it.delete() }
+        } catch (_: Exception) { }
+    }
+
+    /** Toca o mp3 e espera terminar (fora da thread principal). */
+    fun playBlocking(file: File) {
+        val player = MediaPlayer()
+        try {
+            player.setDataSource(file.absolutePath)
+            player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC)
+            player.prepare()
+            val done = Object()
+            player.setOnCompletionListener { synchronized(done) { done.notifyAll() } }
+            player.setOnErrorListener { _, _, _ -> synchronized(done) { done.notifyAll() }; true }
+            player.start()
+            synchronized(done) { done.wait(60_000) }
+        } finally {
+            try { player.release() } catch (_: Exception) { }
+        }
+    }
+
+    // ---------- Google Translate TTS (sem chave) ----------
+
+    private fun googleTts(text: String): ByteArray? {
+        // O endpoint aceita ~200 caracteres por vez; frases do JARVIS
+        // já vêm curtas, mas corta por segurança nas vírgulas.
+        val parts = splitLong(text, 180)
+        val out = ByteArrayOutputStream()
+        for (part in parts) {
+            val q = URLEncoder.encode(part, "UTF-8")
+            val url = URL(
+                "https://translate.google.com/translate_tts" +
+                    "?ie=UTF-8&client=tw-ob&tl=pt-BR&q=$q"
+            )
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 10000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+            }
+            if (conn.responseCode != 200) return null
+            conn.inputStream.use { it.copyTo(out) }
+        }
+        return out.toByteArray().takeIf { it.size > 1000 }
+    }
+
+    private fun splitLong(text: String, max: Int): List<String> {
+        if (text.length <= max) return listOf(text)
+        val parts = mutableListOf<String>()
+        var rest = text
+        while (rest.length > max) {
+            var cut = rest.lastIndexOf(' ', max)
+            if (cut < max / 2) cut = max
+            parts.add(rest.substring(0, cut).trim())
+            rest = rest.substring(cut).trim()
+        }
+        if (rest.isNotEmpty()) parts.add(rest)
+        return parts
+    }
+
+    // ---------- Microsoft Edge Read Aloud (neural, sem chave) ----------
+
+    private const val EDGE_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
+
+    private fun edgeTts(voice: String, text: String): ByteArray? {
+        // Token de segurança que o próprio Edge gera (não é conta nem
+        // chave do Lucas): SHA-256 do relógio Windows arredondado.
+        val ticks = ((System.currentTimeMillis() / 1000 + 11644473600L) * 10_000_000L)
+        val rounded = ticks - (ticks % 3_000_000_000L)
+        val gec = MessageDigest.getInstance("SHA-256")
+            .digest("$rounded$EDGE_TOKEN".toByteArray(Charsets.US_ASCII))
+            .joinToString("") { "%02X".format(it) }
+        val path = "/consumer/speech/synthesize/readaloud/edge/v1" +
+            "?TrustedClientToken=$EDGE_TOKEN&Sec-MS-GEC=$gec" +
+            "&Sec-MS-GEC-Version=1-130.0.2849.68&ConnectionId=${uuidNoDash()}"
+        val socket = (SSLSocketFactory.getDefault()
+            .createSocket("speech.platform.bing.com", 443) as javax.net.ssl.SSLSocket)
+        socket.soTimeout = 12000
+        try {
+            val out = socket.outputStream
+            val input = DataInputStream(BufferedInputStream(socket.inputStream))
+            val key = android.util.Base64.encodeToString(
+                ByteArray(16).also { SecureRandom().nextBytes(it) },
+                android.util.Base64.NO_WRAP
+            )
+            val handshake = "GET $path HTTP/1.1\r\n" +
+                "Host: speech.platform.bing.com\r\n" +
+                "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
+                "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n" +
+                "Origin: chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold\r\n" +
+                "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 " +
+                "Safari/537.36 Edg/130.0.0.0\r\n\r\n"
+            out.write(handshake.toByteArray(Charsets.US_ASCII)); out.flush()
+            // Lê o cabeçalho da resposta até a linha em branco.
+            val header = StringBuilder()
+            var prev = 0
+            while (true) {
+                val b = input.read()
+                if (b < 0) return null
+                header.append(b.toChar())
+                if (header.endsWith("\r\n\r\n")) break
+                if (header.length > 8192) return null
+                prev = b
+            }
+            if (!header.contains("101")) return null
+
+            val stamp = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT'Z", Locale.US)
+                .apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
+            val config = "X-Timestamp:$stamp\r\nContent-Type:application/json; charset=utf-8\r\n" +
+                "Path:speech.config\r\n\r\n" +
+                "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":" +
+                "{\"sentenceBoundaryEnabled\":false,\"wordBoundaryEnabled\":false}," +
+                "\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}"
+            sendFrame(out, 1, config.toByteArray(Charsets.UTF_8))
+
+            val escaped = text.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace("\"", "&quot;")
+            val ssml = "X-RequestId:${uuidNoDash()}\r\nContent-Type:application/ssml+xml\r\n" +
+                "X-Timestamp:$stamp\r\nPath:ssml\r\n\r\n" +
+                "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' " +
+                "xml:lang='pt-BR'><voice name='$voice'>" +
+                "<prosody pitch='-4Hz' rate='-4%' volume='+0%'>$escaped</prosody>" +
+                "</voice></speak>"
+            sendFrame(out, 1, ssml.toByteArray(Charsets.UTF_8))
+
+            val audio = ByteArrayOutputStream()
+            val fragment = ByteArrayOutputStream()
+            var fragmentOpcode = -1
+            while (true) {
+                val b0 = input.read(); if (b0 < 0) break
+                val b1 = input.read(); if (b1 < 0) break
+                val fin = (b0 and 0x80) != 0
+                val opcode = b0 and 0x0F
+                var len = (b1 and 0x7F).toLong()
+                if (len == 126L) len = input.readUnsignedShort().toLong()
+                else if (len == 127L) len = input.readLong()
+                val payload = ByteArray(len.toInt())
+                input.readFully(payload)
+                when (opcode) {
+                    9 -> sendFrame(out, 10, payload) // ping -> pong
+                    8 -> return audio.toByteArray().takeIf { it.size > 1000 }
+                    1, 2, 0 -> {
+                        if (opcode != 0) { fragment.reset(); fragmentOpcode = opcode }
+                        fragment.write(payload)
+                        if (fin) {
+                            val msg = fragment.toByteArray()
+                            if (fragmentOpcode == 2 && msg.size > 2) {
+                                val headerLen = ((msg[0].toInt() and 0xFF) shl 8) or
+                                    (msg[1].toInt() and 0xFF)
+                                if (msg.size > 2 + headerLen) {
+                                    audio.write(msg, 2 + headerLen, msg.size - 2 - headerLen)
+                                }
+                            } else if (fragmentOpcode == 1) {
+                                val txt = String(msg, Charsets.UTF_8)
+                                if (txt.contains("Path:turn.end")) {
+                                    return audio.toByteArray().takeIf { it.size > 1000 }
+                                }
+                            }
+                            fragment.reset(); fragmentOpcode = -1
+                        }
+                    }
+                }
+            }
+            return audio.toByteArray().takeIf { it.size > 1000 }
+        } finally {
+            try { socket.close() } catch (_: Exception) { }
+        }
+    }
+
+    private fun uuidNoDash(): String = UUID.randomUUID().toString().replace("-", "")
+
+    private fun sendFrame(out: java.io.OutputStream, opcode: Int, payload: ByteArray) {
+        val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
+        val header = ByteArrayOutputStream()
+        header.write(0x80 or opcode)
+        when {
+            payload.size < 126 -> header.write(0x80 or payload.size)
+            payload.size < 65536 -> {
+                header.write(0x80 or 126)
+                header.write(payload.size shr 8); header.write(payload.size and 0xFF)
+            }
+            else -> {
+                header.write(0x80 or 127)
+                val len = payload.size.toLong()
+                for (i in 7 downTo 0) header.write(((len shr (i * 8)) and 0xFF).toInt())
+            }
+        }
+        header.write(mask)
+        val masked = ByteArray(payload.size) { i ->
+            (payload[i].toInt() xor mask[i % 4].toInt()).toByte()
+        }
+        out.write(header.toByteArray()); out.write(masked); out.flush()
+    }
+}
