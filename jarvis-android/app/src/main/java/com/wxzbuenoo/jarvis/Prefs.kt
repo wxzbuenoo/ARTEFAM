@@ -97,11 +97,11 @@ object Prefs {
      */
     fun selectedVoice(ctx: Context): String {
         val p = prefs(ctx)
-        // v13: ao atualizar, a voz neural do filme (Antônio) vira o
+        // v14: ao atualizar, a voz neural do filme (Antônio) vira o
         // padrão sempre ativa — quem ficou preso na voz robótica do
         // aparelho sai dela. Depois ele pode trocar no seletor.
-        if (!p.getBoolean("voice_v13_neural", false)) {
-            p.edit().putBoolean("voice_v13_neural", true)
+        if (!p.getBoolean("voice_v14_neural", false)) {
+            p.edit().putBoolean("voice_v14_neural", true)
                 .putString("selected_voice", CloudVoice.DEFAULT_VOICE).apply()
             return CloudVoice.DEFAULT_VOICE
         }
@@ -194,6 +194,16 @@ object Prefs {
         prefs(ctx).edit().putBoolean("boot_start", value).apply()
 
     fun wasRunning(ctx: Context): Boolean = prefs(ctx).getBoolean("was_running", false)
+
+    /** v14: Lucas desligou o plantão na mão (boot não religa sozinho). */
+    fun userOff(ctx: Context): Boolean = prefs(ctx).getBoolean("user_off", false)
+    fun setUserOff(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("user_off", value).apply()
+
+    /** v14: permissão do microfone pedida automaticamente uma vez só. */
+    fun micAsked(ctx: Context): Boolean = prefs(ctx).getBoolean("mic_asked", false)
+    fun setMicAsked(ctx: Context) =
+        prefs(ctx).edit().putBoolean("mic_asked", true).apply()
     fun setWasRunning(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("was_running", value).apply()
 

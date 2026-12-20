@@ -5,21 +5,29 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Ao ligar o celular, religa o plantão somente se a opção estiver ativa
- * no painel e o plantão estava ligado antes de desligar.
+ * v14: religa o plantão sozinho ao ligar o celular e depois de
+ * atualizar o APK (MY_PACKAGE_REPLACED mata o serviço na instalação),
+ * sem o Lucas apertar nada — salvo se ele desligou na mão (userOff)
+ * ou desligou a opção de boot no painel.
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
-        if (!Prefs.bootStart(context) || !Prefs.wasRunning(context)) return
+        val action = intent?.action ?: return
+        val boot = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == "android.intent.action.QUICKBOOT_POWERON"
+        val updated = action == Intent.ACTION_MY_PACKAGE_REPLACED
+        if (!boot && !updated) return
+        if (Prefs.userOff(context)) return
+        if (boot && !Prefs.bootStart(context)) return
+        if (updated && !Prefs.wasRunning(context) && !Prefs.bootStart(context)) return
         try {
             context.startForegroundService(
                 Intent(context, JarvisService::class.java)
-                    .setAction(JarvisService.ACTION_START)
+                    .setAction(JarvisService.ACTION_AUTO_START)
             )
         } catch (_: Exception) {
-            // Android pode recusar FGS de microfone logo no boot em alguns
-            // aparelhos; nesse caso o senhor liga pelo painel.
+            // Android pode recusar FGS de microfone logo no boot em
+            // alguns aparelhos; abrir o app religa sozinho (v14).
         }
     }
 }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 13,
-  "versionName": "13.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1836029274336976/j80snoeii62v8bnwbdf5sr2q/jarvis-v13.apk",
-  "sha256": "27eed43406975b72a95d96ef383368817d60af0a3ecff63f8c3ebf8c6b7570f5",
-  "notes": "v13 urgente: microfone volta a ouvir (watchdog religa a escuta sozinho, troca reconhecedor on-device/padrao apos falhas, pausa por outro app com teto, Falar agora sempre limpa a sessao, aviso claro se faltar permissao). Chamar JARVIS interrompe fala/pensamento e foca no novo comando. Agentes/tarefas em paralelo e modo proativo com limites no painel. Voz neural do filme (Antonio) padrao sempre ativa, Edge TTS consertado com timeout e disjuntor. Instale o jarvis-v13.apk (nome unico, apague app-debug antigos dos Downloads); instala por cima da v12, mesma chave. Link valido ate 22/12/2026 de manha (09:52 America/Sao_Paulo); renovar a cada versao."
+  "versionCode": 14,
+  "versionName": "14.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/1754912422720952/ql1yfk777sjwfgvl8n01pdny/jarvis-v14.apk",
+  "sha256": "31dee49b86535d08f0ad3560122861fb458091e6aee7ebee748fff048a9eb890",
+  "notes": "v14 urgente: so falar e ele responde. Sessao de escuta morta (ouvindo de mentira, nivel parado) e morta e religada em segundos, troca de motor, pt-BR on-device conferido, plantao liga sozinho ao abrir o app/no boot/pos-atualizacao, permissao do microfone pedida uma vez. Voz neural Antonio padrao de novo, frases comuns pre-baixadas, painel diz quem esta falando e avisa se cair para voz robotica. Instale o jarvis-v14.apk por cima da v13, mesma chave. Link valido ate 22/12/2026 10:08 America/Sao_Paulo; renovar a cada versao."
 }

@@ -1181,15 +1181,15 @@ class MainActivity : Activity() {
         // Lucas não desligou), abrir o app religa sozinho. Se a
         // permissão voltou com o plantão vivo, retoma a escuta.
         if (hasMicPermission()) {
-            if (!JarvisService.running && Prefs.wasRunning(this)) {
-                try {
-                    startForegroundService(
-                        Intent(this, JarvisService::class.java)
-                            .setAction(JarvisService.ACTION_START)
-                    )
-                    JarvisState.addLog("Plantão religado ao abrir o app")
-                } catch (_: Exception) { }
-            } else if (JarvisService.running && !JarvisState.micPermissionOk) {
+            // v14: abrir o app liga o plantão sozinho, sem apertar
+            // nada e sem falar. Já ligado mas surdo: religa a escuta.
+            try {
+                startForegroundService(
+                    Intent(this, JarvisService::class.java)
+                        .setAction(JarvisService.ACTION_AUTO_START)
+                )
+            } catch (_: Exception) { }
+            if (JarvisService.running && !JarvisState.micPermissionOk) {
                 try {
                     startForegroundService(
                         Intent(this, JarvisService::class.java)
@@ -1716,7 +1716,12 @@ class MainActivity : Activity() {
 
     private fun requestPermissionsIfNeeded() {
         val needed = mutableListOf<String>()
-        if (!hasMicPermission()) needed.add(Manifest.permission.RECORD_AUDIO)
+        // v14: microfone pedido automaticamente uma vez só, de forma
+        // clara; depois disso o botão PERMITIR MICROFONE resolve.
+        if (!hasMicPermission() && !Prefs.micAsked(this)) {
+            Prefs.setMicAsked(this)
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED

@@ -381,6 +381,54 @@ Teste rápido: instale, abra o app, ligue o plantão, chame
 "JARVIS, briefing" e, no meio da fala, chame "JARVIS" de novo: ele
 para na hora e ouve o próximo comando.
 
+## v14 — só falar e ele responde (escuta permanente + voz neural garantida)
+
+O Lucas reforçou em 20/12/2026: "eu não quero ter esse trabalho de
+ficar ligando, desligando, apertando o botão pra poder falar com ele,
+eu quero só falar e ele responder" — o print mostrava "ACORDADO —
+ouvindo o senhor" com o nível do microfone parado — e "a voz ainda
+está robótica arruma aquela voz, corrige logo".
+
+Causa provável do mic parado: **sessão zumbi do reconhecedor** —
+`startListening` era aceito e o painel dizia "ouvindo", mas a sessão
+nunca entregava ready/RMS/parcial (comum no on-device sem pacote
+pt-BR e com `EXTRA_PREFER_OFFLINE` forçado no motor padrão), e o
+watchdog só percebia após 75s. Correções, sem remover nada:
+
+- **Sessão sem sinal de vida morre rápido**: sem ready/RMS/parcial em
+  6s (ou 12s sem nenhum sinal), a sessão é morta e religada em
+  300ms; sessões mortas repetidas trocam o motor (on-device <->
+  padrão). Watchdog a cada 2s. Painel nunca diz "ouvindo" de
+  mentira: sem sinal, mostra "Ligando o microfone"/"Reiniciando".
+- **pt-BR on-device conferido** via `checkRecognitionSupport`: sem
+  idioma no aparelho, usa o motor padrão direto. Offline só é
+  pedido no motor on-device.
+- **Ciclo de escuta rápido no sentinela** (silêncio curto, volta a
+  ouvir em ~300ms após silêncio) e janela generosa acordado;
+  chamar "JARVIS" continua interrompendo e focando no novo comando.
+- **Plantão liga sozinho**: ao abrir o app (silencioso), ao ligar o
+  celular e depois de atualizar o APK (`MY_PACKAGE_REPLACED`), sem
+  apertar nada — salvo se o Lucas desligou na mão. Permissão do
+  microfone é pedida automaticamente uma vez, de forma clara.
+- **Voz neural é a que fala**: ao atualizar, Antônio neural vira o
+  padrão de novo (migração v14); frases comuns são pré-baixadas ao
+  ligar o plantão (cache), então a primeira fala já sai neural;
+  prazos da nuvem menores e espera maior antes de qualquer fallback
+  (o fallback robótico não rouba a fala da nuvem); painel mostra
+  "Falando agora por:" desde o início e, se cair para o aparelho,
+  avisa explicitamente "nuvem falhou — voz robótica". Serviço
+  Google testado daqui respondendo mp3 válido; o Edge não é
+  alcançável do ambiente de build (bloqueio de rede), então no
+  celular a ordem é Edge neural -> Google natural -> aparelho.
+
+Entrega: **`jarvis-v14.apk`** (versionCode 14, mesma chave debug,
+instala por cima da v13). Link válido até 22/12/2026 de manhã
+(10:08 America/Sao_Paulo); renovar a cada versão:
+https://muse.ai/files/1400109153196110/1754912422720952/ql1yfk777sjwfgvl8n01pdny/jarvis-v14.apk
+
+Teste: instale por cima, abra o app uma vez (plantão liga sozinho),
+saia do app e só fale "JARVIS, que horas são?" — sem apertar nada.
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)

@@ -62,6 +62,22 @@ object CloudVoice {
 
     @Volatile var lastSource: String = "ainda não falou nesta sessão"
 
+    /** v14: frases comuns pré-baixadas ao ligar o plantão, para a
+     *  primeira fala já sair na voz neural (cache), sem robô. */
+    val COMMON_PHRASES = listOf(
+        "Pois não, senhor.", "Às suas ordens, senhor.", "Feito, senhor.",
+        "JARVIS de plantão, senhor.", PREVIEW_TEXT,
+        "Como desejar, senhor.", "Guardado, senhor."
+    )
+
+    fun prefetchCommon(ctx: Context, voiceId: String) {
+        Thread {
+            for (phrase in COMMON_PHRASES) {
+                try { fetch(ctx, voiceId, phrase) } catch (_: Exception) { }
+            }
+        }.start()
+    }
+
     fun labelFor(id: String): String =
         CLOUD_VOICES.firstOrNull { it.id == id }?.label
             ?: if (id.startsWith("device:")) "Aparelho — ${id.removePrefix("device:")}"
@@ -193,8 +209,8 @@ object CloudVoice {
                     "?ie=UTF-8&client=tw-ob&tl=pt-BR&q=$q"
             )
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4000
-                readTimeout = 6000
+                connectTimeout = 3000
+                readTimeout = 4000
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
             }
             if (conn.responseCode != 200) return null
@@ -242,7 +258,7 @@ object CloudVoice {
             .createSocket(plain, "speech.platform.bing.com", 443, true)
             as javax.net.ssl.SSLSocket)
         socket.soTimeout = 4_000
-        val deadline = System.currentTimeMillis() + 7_000L
+        val deadline = System.currentTimeMillis() + 5_000L
         try {
             val out = socket.outputStream
             val input = DataInputStream(BufferedInputStream(socket.inputStream))
