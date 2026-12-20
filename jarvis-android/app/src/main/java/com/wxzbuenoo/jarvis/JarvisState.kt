@@ -1,0 +1,43 @@
+package com.wxzbuenoo.jarvis
+
+import java.text.SimpleDateFormat
+import java.util.Collections
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Estado compartilhado entre o serviço (plantão) e o painel de controle.
+ * O serviço publica aqui; a tela lê em polling curto. Simples e sem broadcast.
+ */
+object JarvisState {
+
+    data class Protocol(val label: String, val endsAt: Long)
+
+    @Volatile var mode: String = "DESLIGADO" // DESLIGADO | SENTINELA | ACORDADO | FALANDO | PENSANDO
+    @Volatile var lastHeard: String = "—"
+    @Volatile var lastReply: String = "—"
+    @Volatile var micStatus: String = "ok"
+
+    val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val protocols: MutableList<Protocol> = Collections.synchronizedList(mutableListOf())
+
+    fun addLog(entry: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(Date())
+        synchronized(log) {
+            log.add(0, "$time  $entry")
+            while (log.size > 14) log.removeAt(log.size - 1)
+        }
+    }
+
+    fun addProtocol(label: String, endsAt: Long) {
+        synchronized(protocols) { protocols.add(Protocol(label, endsAt)) }
+    }
+
+    fun removeProtocol(label: String) {
+        synchronized(protocols) { protocols.removeAll { it.label == label } }
+    }
+
+    fun clearProtocols() {
+        synchronized(protocols) { protocols.clear() }
+    }
+}

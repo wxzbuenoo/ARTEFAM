@@ -17,12 +17,24 @@ aplicativo fechado e a tela desligada.
   (aceita grafias que o reconhecedor costuma devolver: jarviz, jarves...).
   Chamando já com o comando ("JARVIS, que horas são?") ele executa direto.
   Depois de acordar, aceita as próximas ordens sem chamar de novo por
-  25 segundos. "Pode descansar" volta ao plantão na hora.
+  40 segundos. "Pode descansar" volta ao plantão na hora.
 - **Fala em pt-BR** (TextToSpeech do Android), pausando a escuta enquanto
   fala para não ouvir a própria voz.
 - **Comandos locais** (sem internet): que horas são, que dia é hoje,
   bateria, status, quem é você, timer de X minutos/segundos/horas,
-  "me lembra em X minutos".
+  "me lembra em X minutos", "cancela o timer", briefing do dia
+  (hora, data, clima de Várzea Paulista via Open-Meteo e bateria),
+  diagnóstico e comandos.
+- **Painel de controle (v2)**: a tela do app é um HUD com estado do
+  plantão (sentinela/acordado/falando/pensando), telemetria (bateria,
+  microfone, cérebro), último comando, última resposta, protocolos
+  ativos com contagem regressiva, botões rápidos (Briefing, Diagnóstico,
+  Timer 5 min, Comandos) e registro das últimas interações.
+- **Sem apito (v2)**: o beep do reconhecedor de voz sai no stream de
+  sistema a cada reinício do loop de escuta; durante o plantão esse
+  stream fica mudo e é restaurado ao desligar (a voz do JARVIS sai no
+  stream de música e continua audível). Reinícios têm backoff e a fala
+  usa fila, sem cortar respostas no meio.
 - **Cérebro**: perguntas gerais vão para a mesma rota gratuita da página
   (Kilo Gateway, modelos `:free`, sem chave nem cadastro), com fila de
   modelos de reserva e respostas de 1–2 frases. Se o serviço estiver no
