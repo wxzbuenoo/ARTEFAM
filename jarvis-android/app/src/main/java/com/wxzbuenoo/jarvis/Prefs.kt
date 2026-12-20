@@ -313,6 +313,30 @@ object Prefs {
     fun setMorningSpokenDay(ctx: Context, day: String) =
         prefs(ctx).edit().putString("morning_spoken_day", day).apply()
 
+    // ---------- v20: destrava a escuta ----------
+    /**
+     * v20: o Lucas relatou microfone ruim/não funcionando. Desde a v19
+     * o painel não mostra mais os ajustes, então um modo preso
+     * ("só no botão", "só minha voz" recusando o chamado, escuta leve
+     * da bateria inteligente com sessões longas demais) ficava
+     * invisível e ele não tinha como desfazer. Na atualização, a
+     * escuta volta ao padrão que funciona: sentinela pelo nome, sem
+     * recusa de chamado, sem escuta leve. Tudo pode ser religado por
+     * comando de voz depois, se ele quiser.
+     */
+    fun migrateV20(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.getBoolean("mic_fix_v20", false)) return
+        p.edit()
+            .putBoolean("mic_fix_v20", true)
+            .putString("listen_mode", "sentinela")
+            .putBoolean("only_my_voice", false)
+            .putBoolean("smart_battery", false)
+            .putBoolean("silence_beep", true)
+            .putBoolean("ignore_other_apps", true)
+            .apply()
+    }
+
     // ---------- v18: bateria inteligente ----------
     /** Escuta leve com tela apagada há muito tempo, sem perder o nome. */
     fun smartBattery(ctx: Context): Boolean =

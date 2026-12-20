@@ -1397,7 +1397,7 @@ class MainActivity : Activity() {
             !micOk -> "Preciso da permissão do microfone"
             !running -> "Desligado"
             mode == "FALANDO" -> "Falando com você"
-            mode == "PENSANDO" -> "Pensando"
+            mode == "PENSANDO" -> "Trabalhando em silêncio"
             mode == "ACORDADO" -> "Pode falar, estou ouvindo"
             mode == "IGNORANDO" -> "Pausado: outro app tocando"
             mode == "BOTAO" -> "Toque em Falar para conversar"

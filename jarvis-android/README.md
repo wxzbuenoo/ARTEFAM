@@ -624,6 +624,44 @@ Teste: instale por cima, abra o app (tela limpa, sem Mais opções)
 e fale "JARVIS, comandos".
 
 
+## v20 — microfone corrigido e silêncio durante o processamento
+
+Lucas pediu em 20/12/2026: o JARVIS não estava funcionando, o
+microfone estava ruim, e ele quer tirar a voz durante o processo da
+pergunta — bem curto e reto, só falar o necessário.
+
+- **Microfone**: três causas atacadas. (1) Os silêncios de sessão
+  longos demais (7–12s, escuta leve 20s) seguravam o resultado do
+  comando por segundos depois de ele terminar de falar — parecia
+  que não ouviu; agora 2,2–4s, com a janela acordada tolerando
+  pausa no meio da frase. (2) O watchdog matava sessão saudável
+  sem sinal de nível em 9s, religando/apitando e abrindo buracos
+  na escuta; agora sessão pronta só é morta sem nenhum sinal por
+  30s, e sessão que nunca deu sinal de vida em 6s. (3) Ajustes
+  presos e invisíveis desde a v19 ("só no botão", "só minha voz"
+  recusando o chamado, escuta leve da bateria inteligente) são
+  destravados na atualização: volta sentinela pelo nome, sem
+  recusa de chamado e sem escuta leve (religável por voz). Pausa
+  por outro app com teto menor (3 min) e retomada mais rápida.
+- **Silêncio durante o processamento**: nada de "pensando", resumo
+  ou narrar o que está fazendo (baixando, verificando, abrindo).
+  Chamou só o nome, ele fica em silêncio ouvindo. Só a resposta
+  final, curta e direta: no máximo 2 frases curtas, salvo o que
+  ele pediu longo de propósito (resumo, briefing, comandos,
+  diagnóstico). Comando executado continua em silêncio ou com um
+  "Feito, senhor" curto. Painel mostra "Trabalhando em silêncio".
+- Mantidos: painel limpo e fluido sem Mais opções, sem seletor de
+  voz, voz atual quieta, 6 agentes, IA própria, tudo por voz.
+
+Entrega: **`jarvis-v20.apk`** (versionCode 20, mesma chave debug,
+instala por cima da v19). Link válido até 22/12/2026 às 13:01
+America/Sao_Paulo; renovar a cada versão:
+https://muse.ai/files/1400109153196110/1700594975058813/fcvc0p7qnekjg7tbzd1ounj3/jarvis-v20.apk
+
+Teste: instale por cima, abra uma vez e fale "JARVIS, que horas
+são?" — silêncio enquanto ele trabalha e só a resposta final,
+curta. Depois chame só "JARVIS": ele ouve em silêncio, sem falar.
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)

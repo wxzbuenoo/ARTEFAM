@@ -1,7 +1,7 @@
 {
-  "versionCode": 19,
-  "versionName": "19.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1848772262935455/ppz7g5vr5yk1y0vm986ortvz/jarvis-v19.apk",
-  "sha256": "e573d114f1819289bcdb0a4df0ed7ff3f1ba16f8c7f36ea5be7e0794385893cc",
-  "notes": "v19: painel limpo e fluido sem Mais opcoes (so nucleo, estado, agentes e botoes Plantao/Falar/Resumo; botao unico so quando um toque e necessario: autorizar notificacoes, instalar atualizacao, enviar pedido pra Gi), seletor/comando de trocar voz removidos (voz atual fixa, sem mexer), processamento melhor (cerebro tenta primeiro o modelo que respondeu e pula quem falhou), comandos falado curto. Instale jarvis-v19.apk por cima, mesma chave. Link valido ate 22/12/2026 12:11 America/Sao_Paulo; renovar a cada versao."
+  "versionCode": 20,
+  "versionName": "20.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/1700594975058813/fcvc0p7qnekjg7tbzd1ounj3/jarvis-v20.apk",
+  "sha256": "eb052be80bc3b6ff5882e474c34837f746b7513250d5bcdb64d3b89c69324b61",
+  "notes": "v20: microfone corrigido (resultado do comando nao demora mais segundos, watchdog nao mata sessao saudavel, ajustes de escuta presos destravados na atualizacao) e silencio durante o processamento (sem narrar, so resposta final curta e direta). Instale jarvis-v20.apk por cima, mesma chave. Link valido ate 22/12/2026 13:01 America/Sao_Paulo; renovar a cada versao."
 }

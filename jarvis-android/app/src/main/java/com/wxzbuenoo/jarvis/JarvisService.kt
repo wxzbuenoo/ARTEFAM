@@ -91,6 +91,17 @@ import kotlin.concurrent.thread
  * troca de motor após sessões mortas, pt-BR on-device conferido via
  * checkRecognitionSupport, plantão liga sozinho ao abrir o app, no
  * boot e depois de atualizar o APK.
+ *
+ * v20: microfone ruim de novo + silêncio durante o processamento.
+ * Causas atacadas: (1) silêncios de sessão longos demais (7–12s,
+ * escuta leve 20s) faziam o resultado do comando demorar segundos
+ * para sair — parecia que ele não ouviu; (2) watchdog matava sessão
+ * saudável sem RMS em 9s, religando/apitando e abrindo buracos na
+ * escuta; (3) ajustes presos e invisíveis desde a v19 ("só no
+ * botão", "só minha voz", escuta leve) — migração destrava.
+ * E nada de falar durante o processo: sem "pensando", sem resumo,
+ * sem narrar o que está fazendo; só a resposta final, curta e
+ * direta (1–2 frases), comando executado em silêncio ou "Feito".
  */
 class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListener {
 
@@ -110,29 +121,32 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         private const val MEDIA_CHECK_MS = 700L
         // Espera o som parar de vez antes de voltar a ouvir (troca de
         // anúncio, pausa curta entre vídeos não fazem ele ligar/desligar).
-        private const val MEDIA_RESUME_DELAY_MS = 2_500L
+        private const val MEDIA_RESUME_DELAY_MS = 1_200L
         // Folga depois da própria fala: a voz do JARVIS sai no stream de
         // música e não pode ser confundida com outro aplicativo.
-        private const val OWN_AUDIO_GRACE_MS = 2_000L
+        private const val OWN_AUDIO_GRACE_MS = 3_500L
         // v13: watchdog e tetos anti-travamento.
         private const val WATCHDOG_MS = 1_000L
         // Pausa por outro app nunca passa disso sem uma nova tentativa:
         // retoma a escuta e, se o vídeo ainda estiver tocando de verdade,
         // a verificação pausa de novo em menos de 1s.
-        private const val MEDIA_PAUSE_CAP_MS = 15 * 60_000L
+        private const val MEDIA_PAUSE_CAP_MS = 3 * 60_000L
         // Ouvindo sem nenhum sinal do reconhecedor por tanto tempo =
         // sessão morta: recria o reconhecedor e religa.
-        private const val LISTEN_SILENCE_CAP_MS = 9_000L
+        // v20: sessão já pronta (ready) sem RMS não é sessão morta —
+        // muito motor não manda RMS no silêncio. Só mata rápido quem
+        // nunca deu sinal de vida (SESSION_READY_CAP_MS).
+        private const val LISTEN_SILENCE_CAP_MS = 30_000L
         // v14: sessão que não deu sinal de vida (ready/RMS/parcial)
         // nesse tempo nasceu morta: mata e religa, sem esperar 75s.
-        private const val SESSION_READY_CAP_MS = 4_000L
+        private const val SESSION_READY_CAP_MS = 6_000L
         // Sessões mortas seguidas no mesmo motor -> troca o motor.
         private const val DEAD_SESSION_LIMIT = 2
         // v17: janela acordada generosa (fala devagar sem cortar).
         private const val AWAKE_HARD_EXTRA_MS = 90_000L
         private const val THINKING_CAP_MS = 90_000L
         // Falhas sérias seguidas no mesmo reconhecedor -> troca o motor.
-        private const val ENGINE_FAIL_LIMIT = 3
+        private const val ENGINE_FAIL_LIMIT = 2
 
         @Volatile
         var running: Boolean = false
@@ -318,6 +332,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     }
 
     private fun startPlantao(announce: Boolean) {
+        Prefs.migrateV20(this) // v20: destrava ajustes de escuta presos
         running = true
         Prefs.setWasRunning(this, true)
         Prefs.setUserOff(this, false)
@@ -369,8 +384,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.voiceSource = "nuvem neural (padrão JARVIS)"
             CloudVoice.prefetchCommon(this, selVoice)
         }
-        if (announce && hasMicPermission()) speak("JARVIS de plantão, senhor.")
-        else if (announce) speak("Preciso da permissão do microfone, senhor. Abra o painel e toque em permitir.")
+        // v20: ligar o plantão não fala nada (só o painel/notificação
+        // mostram); voz só quando precisa dele de verdade.
+        if (announce && !hasMicPermission()) speak("Preciso da permissão do microfone, senhor. Abra o painel e toque em permitir.")
     }
 
     override fun onDestroy() {
@@ -585,7 +601,32 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
      * compacta/robótica; sem internet ou se a nuvem falhar, cai
      * sozinho para o TTS do aparelho, sem cortar a resposta.
      */
-    private fun speak(text: String) {
+    /**
+     * v20: silêncio durante o processamento e resposta final curta e
+     * direta. Nada de narrar o processo; a fala final é cortada em
+     * no máximo 2 frases curtas, salvo o que ele pediu longo de
+     * propósito (resumo, briefing, comandos, diagnóstico).
+     */
+    private fun speak(text: String, long: Boolean = false) {
+        val finalText = if (long) text else shortenForSpeech(text)
+        speakFinal(finalText)
+    }
+
+    private fun shortenForSpeech(text: String): String {
+        val clean = text.replace(Regex("\\s+"), " ").trim()
+        if (clean.length <= 240) {
+            val sentences = clean.split(Regex("(?<=[.!?])\\s+"))
+            return if (sentences.size <= 2) clean
+            else sentences.take(2).joinToString(" ")
+        }
+        val cut = clean.take(240)
+        val lastEnd = maxOf(cut.lastIndexOf('.'), cut.lastIndexOf('!'),
+            cut.lastIndexOf('?'))
+        return if (lastEnd > 60) cut.substring(0, lastEnd + 1)
+        else cut.substringBeforeLast(' ') + ", senhor."
+    }
+
+    private fun speakFinal(text: String) {
         val selected = Prefs.selectedVoice(this)
         if (selected.startsWith("device:")) {
             applySelectedDeviceVoice(selected)
@@ -966,6 +1007,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 8)
+            // v20: alguns aparelhos só entregam resultado com o pacote
+            // de quem chamou declarado.
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             // v14: offline só no motor on-device. Forçar offline no
             // motor padrão sem pacote pt-BR baixado fazia a sessão
             // nascer muda ("ouvindo" com nível parado).
@@ -979,12 +1023,17 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             // v18 bateria inteligente: escuta leve = sessões bem mais
             // longas e menos reinícios, wake word continua valendo.
             val light = lightListening && !awakeNow
+            // v20: silêncios bem mais curtos que na v17/v18. Os valores
+            // antigos (7–20s) seguravam o resultado do comando por
+            // segundos depois de ele terminar de falar — parecia que o
+            // microfone não funcionava. Pausa no meio da frase continua
+            // tolerada pela janela acordada e pelos resultados parciais.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 12000L else if (light) 20000L else 7000L)
+                if (awakeNow) 4000L else if (light) 6000L else 3000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 10000L else if (light) 16000L else 5500L)
+                if (awakeNow) 3000L else if (light) 4500L else 2200L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                if (awakeNow) 25000L else if (light) 45000L else 12000L)
+                if (awakeNow) 6000L else if (light) 8000L else 5000L)
         }
         beepGuard()
         try {
@@ -1187,13 +1236,15 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     }
 
     /** Só falar se a tarefa não foi cancelada pelo chamado. */
-    private fun speakIfCurrent(gen: Int, agentId: Int, text: String) {
+    private fun speakIfCurrent(
+        gen: Int, agentId: Int, text: String, long: Boolean = false
+    ) {
         if (gen != taskGen.get()) {
             JarvisState.finishAgent(agentId, "cancelada")
             return
         }
         JarvisState.finishAgent(agentId, "concluída")
-        speak(text)
+        speak(text, long)
     }
 
     /**
@@ -1371,7 +1422,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val sessionAge = if (sessionStartedAt > 0) now - sessionStartedAt else 0L
         val noSignalFor = if (lastRecognizerEventAt > 0) now - lastRecognizerEventAt else 0L
         if (listening && ((sessionAge > SESSION_READY_CAP_MS && !sessionReady) ||
-                noSignalFor > LISTEN_SILENCE_CAP_MS)
+                (sessionReady && noSignalFor > LISTEN_SILENCE_CAP_MS))
         ) {
             deadSessions++
             JarvisState.addLog(
@@ -1542,18 +1593,18 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             }
             else -> { // NO_MATCH / SPEECH_TIMEOUT: silêncio normal
                 val awake = System.currentTimeMillis() <= awakeUntil
-                if (consecutiveErrors > 14) {
+                if (consecutiveErrors > 8) {
                     recreateRecognizer()
                     consecutiveErrors = 0
                     restartListening(1_200)
                 } else if (awake) {
                     // Acordado: volta quase na hora para não perder a
                     // continuação do comando falado devagar.
-                    restartListening(300L + minOf(consecutiveErrors * 120L, 800L))
+                    restartListening(200L + minOf(consecutiveErrors * 80L, 500L))
                 } else {
                     // Sentinela: volta a ouvir quase na hora — wake
                     // word não pode ficar segundos surdo (v17: 180ms).
-                    restartListening(180L + minOf(consecutiveErrors * 70L, 500L))
+                    restartListening(120L + minOf(consecutiveErrors * 50L, 350L))
                 }
             }
         }
@@ -1714,7 +1765,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         updateMode()
 
         if (command.isBlank()) {
-            speak("Pois não, senhor?")
+            // v20: chamou só o nome = silêncio e escuta aberta (o
+            // painel mostra "Pode falar"). Nada de falar à toa.
+            updateMode()
             return
         }
         handleCommand(command)
@@ -1993,7 +2046,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 )
             }
             command.contains("comandos") || command == "ajuda" ->
-                speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. E também: verifica vírus, quantos agentes, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.")
+                speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. E também: verifica vírus, quantos agentes, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.", long = true)
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -2155,7 +2208,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     }
 
     private fun startUpdateDownload(auto: Boolean = false) {
-        if (!auto) speak("Baixando atualização, senhor.")
+        // v20: baixar é processo — silêncio; só fala o resultado final.
         Updater.downloadAndInstall(this) { ok, message ->
             main.post {
                 if (ok) {
@@ -2622,7 +2675,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             if (Prefs.updateAvailableCode(this) > Updater.currentVersionCode(this)) {
                 parts.add("Tem atualização nova do JARVIS.")
             }
-            speakIfCurrent(gen, agentId, parts.joinToString(" "))
+            speakIfCurrent(gen, agentId, parts.joinToString(" "), long = true)
         }
     }
 
@@ -2783,7 +2836,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             if (notes.isNotEmpty()) {
                 parts.add("Última anotação: ${notes.last()}.")
             }
-            speakIfCurrent(gen, agentId, parts.joinToString(" "))
+            speakIfCurrent(gen, agentId, parts.joinToString(" "), long = true)
         }
     }
 
@@ -2937,7 +2990,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             maybeSendGiEndpoint(announce = true)
             return
         }
-        speak("Abrindo para enviar à Gi, senhor. Escolha o aplicativo dela.")
+        // v20: a tela de compartilhar abre sozinha; sem narrar.
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(MainActivity.EXTRA_SHARE_GI, true)
@@ -2977,7 +3030,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             )
             return
         }
-        speak("Verificando respostas da Gi, senhor.")
+        // v20: verificando em silêncio; só fala a resposta final.
         GiBridge.checkEndpointReplies(this) { answered, error ->
             main.post {
                 val last = GiBridge.lastAnswered(this)
@@ -3018,7 +3071,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             val parts = mutableListOf("${greeting()}, senhor. São $hora de $data.")
             if (weather != null) parts.add(weather)
             if (level >= 0) parts.add("Bateria em $level%.")
-            speakIfCurrent(gen, agentId, parts.joinToString(" "))
+            speakIfCurrent(gen, agentId, parts.joinToString(" "), long = true)
         }
     }
 
@@ -3256,7 +3309,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val mic = if (SpeechRecognizer.isRecognitionAvailable(this)) "microfone ok (${JarvisState.micEngine})" else "microfone indisponível"
         val bateria = if (level >= 0) "bateria $level%" else "bateria ilegível"
         val midia = if (mediaPaused) ", escuta pausada por outro aplicativo" else ""
-        speak("Diagnóstico concluído: $mic, cérebro online, $bateria$midia, voz natural sempre ativa (${JarvisState.voiceName}), $recognizerRestarts reinícios de escuta, senhor.")
+        speak("Diagnóstico concluído: $mic, cérebro online, $bateria$midia, voz natural sempre ativa (${JarvisState.voiceName}), $recognizerRestarts reinícios de escuta, senhor.", long = true)
     }
 
     private fun clima() {
