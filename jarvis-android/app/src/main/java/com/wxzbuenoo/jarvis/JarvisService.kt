@@ -40,9 +40,14 @@ import kotlin.concurrent.thread
  * Fica ouvindo em loop, ignora tudo até ouvir "JARVIS", responde falando
  * em pt-BR chamando o Lucas de "senhor", curto e sem explicação.
  *
- * v2: sem apito — o beep do SpeechRecognizer sai no STREAM_SYSTEM a cada
- * reinício do loop; durante o plantão esse stream fica mudo (restaurado ao
- * desligar). Reinícios com backoff e resultados ignorados enquanto fala.
+ * v4: microfone melhor — reconhecedor on-device quando disponível
+ * (Android 13+, sem apito e sem depender de rede) com fallback para o
+ * reconhecedor padrão, nível de áudio publicado para o medidor do painel
+ * e detecção do nome já no resultado parcial.
+ * Anti-apito reforçado: durante o plantão os streams que o beep usa
+ * (SYSTEM, NOTIFICATION e DTMF) ficam mudos — nunca ALARM nem MUSIC
+ * (voz do JARVIS) — e são restaurados ao desligar, mesmo se o serviço
+ * for morto (registro em Prefs). Interruptor no painel: "Silenciar apito".
  * Publica estado em JarvisState para o painel de controle.
  */
 class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListener {
@@ -51,6 +56,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         const val ACTION_START = "com.wxzbuenoo.jarvis.START"
         const val ACTION_STOP = "com.wxzbuenoo.jarvis.STOP"
         const val ACTION_COMMAND = "com.wxzbuenoo.jarvis.COMMAND"
+        const val ACTION_REFRESH_SETTINGS = "com.wxzbuenoo.jarvis.REFRESH_SETTINGS"
         const val EXTRA_COMMAND = "command"
         private const val CHANNEL_ID = "jarvis_plantao"
         private const val NOTIF_ID = 1
@@ -71,7 +77,10 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private var awakeUntil = 0L
     private var wakeLock: PowerManager.WakeLock? = null
     private var consecutiveErrors = 0
-    private var mutedSystemStream = false
+    private val mutedStreams = mutableSetOf<Int>()
+    private var usingOnDevice = false
+    private var onDeviceFailed = false
+    private var smoothedLevel = 0f
     private var permissionErrorSpoken = false
     private var pendingUtterances = 0
     private val timerRunnables = mutableMapOf<String, Runnable>()
@@ -89,8 +98,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         when (intent?.action) {
             ACTION_STOP -> {
                 Prefs.setWasRunning(this, false)
+                restoreBeepStreams()
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_REFRESH_SETTINGS -> {
+                // Interruptor "Silenciar apito" mexido no painel.
+                if (running) applyBeepSilence()
             }
             ACTION_COMMAND -> {
                 val command = intent.getStringExtra(EXTRA_COMMAND).orEmpty()
@@ -113,7 +127,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         permissionErrorSpoken = false
         startInForeground()
         acquireWakeLock()
-        muteSystemStream()
+        applyBeepSilence()
         JarvisState.mode = "SENTINELA"
         JarvisState.micStatus = "ok"
         JarvisState.addLog("Plantão ligado")
@@ -134,35 +148,57 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         recognizer = null
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         try { wakeLock?.release() } catch (_: Exception) {}
-        unmuteSystemStream()
+        JarvisState.micLevel = 0f
+        JarvisState.hearing = false
+        JarvisState.partialHeard = ""
+        restoreBeepStreams()
         super.onDestroy()
     }
 
-    // ---------- Anti-apito ----------
-    // O beep de início/fim do SpeechRecognizer sai no STREAM_SYSTEM.
-    // Mutamos só esse stream durante o plantão e restauramos ao desligar.
-    // A voz do JARVIS sai no STREAM_MUSIC, então continua audível.
+    // ---------- Anti-apito reforçado ----------
+    // O beep de início/fim do SpeechRecognizer do Google sai, conforme o
+    // aparelho, no STREAM_SYSTEM, STREAM_NOTIFICATION ou STREAM_DTMF a cada
+    // reinício do loop. Durante o plantão mutamos só esses três (nunca
+    // ALARM — despertador continua tocando — nem MUSIC, que é a voz do
+    // JARVIS). Só desmutamos o que nós mutamos: se o Lucas já tinha um
+    // stream mudo, ele continua mudo. O registro em Prefs garante a
+    // restauração mesmo se o serviço for morto sem onDestroy.
+    // O reconhecedor on-device (v4) nem apita; isto é a rede de segurança
+    // para quando o fallback do Google entra.
 
-    private fun muteSystemStream() {
+    private val beepStreams = intArrayOf(
+        AudioManager.STREAM_SYSTEM,
+        AudioManager.STREAM_NOTIFICATION,
+        AudioManager.STREAM_DTMF
+    )
+
+    private fun applyBeepSilence() {
+        if (Prefs.silenceBeep(this)) muteBeepStreams() else restoreBeepStreams()
+    }
+
+    private fun muteBeepStreams() {
         try {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            if (!am.isStreamMute(AudioManager.STREAM_SYSTEM)) {
-                am.adjustStreamVolume(
-                    AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0
-                )
-                mutedSystemStream = true
+            for (stream in beepStreams) {
+                if (!am.isStreamMute(stream)) {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                    mutedStreams.add(stream)
+                }
             }
+            Prefs.setMutedStreams(this, mutedStreams)
         } catch (_: Exception) { /* aparelho sem suporte: segue sem mute */ }
     }
 
-    private fun unmuteSystemStream() {
-        if (!mutedSystemStream) return
-        mutedSystemStream = false
+    private fun restoreBeepStreams() {
+        val toRestore = mutedStreams + Prefs.mutedStreams(this)
+        mutedStreams.clear()
+        Prefs.setMutedStreams(this, emptySet())
+        if (toRestore.isEmpty()) return
         try {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            am.adjustStreamVolume(
-                AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0
-            )
+            for (stream in toRestore) {
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+            }
         } catch (_: Exception) {}
     }
 
@@ -292,19 +328,21 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             return
         }
         if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(this@JarvisService)
-            }
+            recognizer = createBestRecognizer()
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            // Janelas de silêncio maiores = menos reinícios do reconhecedor.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 6000L)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            // Prefere reconhecer no próprio aparelho (sem rede, sem apito).
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            // Janelas de silêncio maiores = menos reinícios e menos cortes:
+            // ele pode pensar no meio da frase sem o JARVIS fechar a escuta.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 8000L)
         }
         try {
             recognizer?.startListening(intent)
@@ -312,6 +350,31 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         } catch (_: Exception) {
             listening = false
             restartListening(1_500)
+        }
+    }
+
+    /**
+     * Melhor reconhecedor disponível: on-device (Android 13+) quando o
+     * aparelho suporta — não apita, não depende de rede e responde rápido.
+     * Se ele falhar (sem pacote de idioma etc.), cai para o padrão.
+     */
+    private fun createBestRecognizer(): SpeechRecognizer {
+        usingOnDevice = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !onDeviceFailed) {
+            try {
+                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                    val rec = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                    rec.setRecognitionListener(this)
+                    usingOnDevice = true
+                    JarvisState.micEngine = "no aparelho"
+                    JarvisState.addLog("Reconhecedor no aparelho")
+                    return rec
+                }
+            } catch (_: Exception) { /* cai para o padrão abaixo */ }
+        }
+        JarvisState.micEngine = "Google"
+        return SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(this@JarvisService)
         }
     }
 
@@ -340,15 +403,43 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     // ---------- RecognitionListener ----------
 
     override fun onReadyForSpeech(params: Bundle?) { consecutiveErrors = 0 }
-    override fun onBeginningOfSpeech() {}
-    override fun onRmsChanged(rmsdB: Float) {}
+
+    override fun onBeginningOfSpeech() {
+        if (!speaking && !thinking) JarvisState.hearing = true
+    }
+
+    override fun onRmsChanged(rmsdB: Float) {
+        // rmsdB costuma vir entre -2 (silêncio) e ~10 (fala forte).
+        val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+        smoothedLevel = smoothedLevel * 0.55f + level * 0.45f
+        JarvisState.micLevel = smoothedLevel
+        JarvisState.micLevelAt = System.currentTimeMillis()
+    }
+
     override fun onBufferReceived(buffer: ByteArray?) {}
-    override fun onEndOfSpeech() {}
+
+    override fun onEndOfSpeech() {
+        JarvisState.hearing = false
+    }
 
     override fun onError(error: Int) {
         listening = false
+        JarvisState.hearing = false
+        JarvisState.partialHeard = ""
         if (speaking || thinking) return // eco da própria voz: ignora
         consecutiveErrors++
+        // On-device sem pacote de idioma / indisponível: troca para o
+        // reconhecedor padrão de vez, sem ficar tentando o quebrado.
+        if (usingOnDevice && (error == 12 || error == 13 ||
+                error == SpeechRecognizer.ERROR_SERVER ||
+                error == SpeechRecognizer.ERROR_CLIENT)
+        ) {
+            onDeviceFailed = true
+            JarvisState.addLog("Reconhecedor no aparelho indisponível, usando o padrão")
+            recreateRecognizer()
+            restartListening(800)
+            return
+        }
         when (error) {
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                 JarvisState.micStatus = "sem permissão de microfone"
@@ -391,25 +482,42 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val texts = partialResults
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             .orEmpty()
-        // Acorda já no resultado parcial, sem esperar a frase terminar.
-        if (texts.any { containsWakeWord(it) } && System.currentTimeMillis() > awakeUntil) {
-            awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
-            updateMode()
-        } else if (System.currentTimeMillis() <= awakeUntil && texts.any { it.isNotBlank() }) {
+        val now = System.currentTimeMillis()
+        // Acorda já no resultado parcial, sem esperar a frase terminar —
+        // assim o comando falado logo após o nome não se perde.
+        if (texts.any { containsWakeWord(it) }) {
+            if (now > awakeUntil) {
+                awakeUntil = now + AWAKE_WINDOW_MS
+                JarvisState.hearing = true
+                updateMode()
+            } else {
+                awakeUntil = now + AWAKE_WINDOW_MS
+            }
+        } else if (now <= awakeUntil && texts.any { it.isNotBlank() }) {
             // Falando ainda: renova a janela para não cortar no meio.
-            awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
+            awakeUntil = now + AWAKE_WINDOW_MS
+        }
+        // Painel mostra o que está sendo ouvido (só acordado/chamado).
+        if (now <= awakeUntil) {
+            JarvisState.partialHeard =
+                texts.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
         }
     }
 
     override fun onResults(results: Bundle?) {
         listening = false
+        JarvisState.hearing = false
+        JarvisState.partialHeard = ""
         if (speaking || thinking) return
         consecutiveErrors = 0
         JarvisState.micStatus = "ok"
         val texts = results
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             .orEmpty()
-        val heard = texts.firstOrNull { it.isNotBlank() }
+            .filter { it.isNotBlank() }
+        // Entre as alternativas, prefere a que contém o chamado "JARVIS":
+        // a primeira opção do reconhecedor nem sempre é a certa.
+        val heard = texts.firstOrNull { containsWakeWord(it) } ?: texts.firstOrNull()
         if (heard != null) handleHeard(heard)
         if (running && !speaking && !thinking) restartListening(500)
     }
@@ -425,20 +533,16 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             .replace(Regex("\\s+"), " ")
             .trim()
 
-    private fun containsWakeWord(text: String): Boolean {
-        val n = " ${normalize(text)} "
-        // Grafias que o reconhecedor costuma devolver para "JARVIS".
-        return listOf(" jarvis ", " jarviz ", " jarves ", " jarvi ", " jervis ", " charvis ")
-            .any { n.contains(it) }
-    }
+    // Grafias que o reconhecedor costuma devolver para "JARVIS", incluindo
+    // qualquer palavra começando com jarv-/charv- (jarviss, jarvys...).
+    private val wakeRegex = Regex("\\b(jarv\\w*|charv\\w*|jervis|jarves)\\b")
 
-    private fun stripWakeWord(text: String): String {
-        var n = normalize(text)
-        for (w in listOf("jarvis", "jarviz", "jarves", "jarvi", "jervis", "charvis")) {
-            n = n.replace(Regex("\\b$w\\b"), " ")
-        }
-        return n.replace(Regex("\\s+"), " ").trim()
-    }
+    private fun containsWakeWord(text: String): Boolean =
+        wakeRegex.containsMatchIn(normalize(text))
+
+    private fun stripWakeWord(text: String): String =
+        normalize(text).replace(wakeRegex, " ")
+            .replace(Regex("\\s+"), " ").trim()
 
     private fun handleHeard(heard: String) {
         val now = System.currentTimeMillis()
@@ -590,7 +694,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     private fun diagnostico() {
         val level = batteryLevel()
-        val mic = if (SpeechRecognizer.isRecognitionAvailable(this)) "microfone ok" else "microfone indisponível"
+        val mic = if (SpeechRecognizer.isRecognitionAvailable(this)) "microfone ok (${JarvisState.micEngine})" else "microfone indisponível"
         val bateria = if (level >= 0) "bateria $level%" else "bateria ilegível"
         speak("Diagnóstico concluído: $mic, cérebro online, $bateria, senhor.")
     }

@@ -80,6 +80,27 @@ object Prefs {
     fun setEco(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("eco", value).apply()
 
+    // ---------- Silenciar apito do reconhecedor ----------
+
+    /** Ligado por padrão: muta os streams do beep durante o plantão. */
+    fun silenceBeep(ctx: Context): Boolean = prefs(ctx).getBoolean("silence_beep", true)
+    fun setSilenceBeep(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("silence_beep", value).apply()
+
+    /**
+     * Streams que o app mutou (para restaurar mesmo se o serviço for morto
+     * sem onDestroy: na próxima abertura do app, se o plantão não estiver
+     * rodando, esses streams são desmutados).
+     */
+    fun mutedStreams(ctx: Context): Set<Int> =
+        prefs(ctx).getStringSet("muted_streams", emptySet())
+            ?.mapNotNull { it.toIntOrNull() }?.toSet() ?: emptySet()
+
+    fun setMutedStreams(ctx: Context, streams: Set<Int>) =
+        prefs(ctx).edit()
+            .putStringSet("muted_streams", streams.map { it.toString() }.toSet())
+            .apply()
+
     // ---------- Plantão no boot ----------
 
     fun bootStart(ctx: Context): Boolean = prefs(ctx).getBoolean("boot_start", true)

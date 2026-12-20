@@ -56,6 +56,25 @@ aplicativo fechado e a tela desligada.
   recusar o microfone logo no boot; nesse caso é ligar pelo painel.
 - **Notificação com ações (v3)**: botões **Briefing** e **Desligar**
   direto na notificação fixa.
+- **Microfone melhor (v4)**: prefere o reconhecedor **on-device**
+  (Android 13+, quando o aparelho suporta) — não apita, não depende de
+  rede e acorda já no resultado parcial, então o comando falado logo
+  após o nome não se perde. Se o on-device não estiver disponível ou
+  falhar (sem pacote de idioma), cai sozinho para o reconhecedor padrão.
+  Grafias do nome são toleradas (jarviz, jarviss, charvis...), entre as
+  alternativas ele prefere a que contém o chamado, e as janelas de
+  silêncio são longas para não cortar no meio da frase.
+- **Anti-apito reforçado (v4)**: além de preferir o reconhecedor que não
+  apita, durante o plantão os streams que o beep usa (sistema,
+  notificação e DTMF) ficam mudos — **nunca** o alarme nem a voz do
+  JARVIS. Efeito colateral: sons de sistema/notificação ficam mudos com
+  o plantão ligado; tudo é restaurado ao desligar (mesmo se o serviço
+  for morto, o app restaura ao abrir). Dá para desligar no interruptor
+  **Silenciar apito do microfone** no painel, se preferir os sons.
+- **Painel bonito (v4)**: fundo HUD com grade e brilho, núcleo maior com
+  anéis segmentados contra-girando que reage ao nível real da voz,
+  **medidor de microfone ao vivo** com indicação "ouvindo o senhor" e o
+  texto parcial sendo ouvido, cartões com degradê e bordas luminosas.
 - **Cérebro**: perguntas gerais vão para a mesma rota gratuita da página
   (Kilo Gateway, modelos `:free`, sem chave nem cadastro), com fila de
   modelos de reserva e respostas de 1–2 frases. Se o serviço estiver no
@@ -119,9 +138,16 @@ gradle assembleDebug   # ou ./gradlew assembleDebug, se tiver o wrapper
   ligar o celular (se estava ligado e a opção estiver ativa), mas alguns
   aparelhos recusam o microfone logo no boot; nesse caso é abrir o app e
   tocar em **Ligar plantão**.
-- **Reconhecimento de voz**: usa o reconhecedor do Android (Google).
-  Em ambiente barulhento ou com o celular no bolso, ele pode não ouvir o
-  chamado. Alguns aparelhos exigem internet para reconhecer fala.
+- **Reconhecimento de voz**: na v4 ele prefere o reconhecedor on-device
+  (Android 13+), que pode exigir o pacote de idioma pt-BR baixado nas
+  configurações de voz do aparelho; sem ele, usa o reconhecedor do
+  Google, que em alguns aparelhos exige internet. Em ambiente barulhento
+  ou com o celular no bolso, ele pode não ouvir o chamado.
+- **Apito**: o reconhecedor on-device não apita. No fallback do Google,
+  o beep é silenciado mutando sistema/notificação/DTMF durante o
+  plantão (interruptor no painel). Em aparelhos de alguns fabricantes o
+  beep pode sair por outro caminho e ainda ser ouvido baixinho; nesse
+  caso, o teste no aparelho é que confirma.
 - **Cérebro gratuito tem limite**: os modelos `:free` do Kilo Gateway têm
   limite de uso por hora. Estourando, ele responde "cérebro ocupado" e os
   comandos locais continuam funcionando.
@@ -138,6 +164,8 @@ jarvis-android/
 │   └── java/com/wxzbuenoo/jarvis/
 │       ├── MainActivity.kt        painel HUD, ajustes, temas
 │       ├── CoreView.kt            núcleo animado (Canvas)
+│       ├── MicMeterView.kt        medidor de nível do microfone
+│       ├── HudBackgroundView.kt   fundo HUD (grade + brilho)
 │       ├── JarvisService.kt       plantão: escuta, sentinela, fala, comandos
 │       ├── JarvisState.kt         estado compartilhado serviço ↔ painel
 │       ├── Prefs.kt               memória, anotações e ajustes salvos

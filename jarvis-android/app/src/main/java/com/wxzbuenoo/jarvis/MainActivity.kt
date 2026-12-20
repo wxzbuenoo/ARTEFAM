@@ -10,6 +10,8 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.content.Context
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.BatteryManager
@@ -31,15 +33,20 @@ import android.widget.Switch
 import android.widget.TextView
 
 /**
- * Painel de controle do JARVIS (HUD v3): núcleo animado reagindo ao estado,
- * telemetria, protocolos, memória, anotações, ajustes de voz, tema armadura,
- * modo econômico e plantão no boot. O trabalho acontece no JarvisService;
- * a tela lê JarvisState/Prefs em polling curto.
+ * Painel de controle do JARVIS (HUD v4): fundo com grade e brilho, núcleo
+ * animado maior reagindo ao estado e ao nível do microfone, medidor de mic
+ * ao vivo, telemetria, protocolos, memória, anotações, ajustes de voz,
+ * tema armadura, modo econômico, silenciar apito e plantão no boot.
+ * O trabalho acontece no JarvisService; a tela lê JarvisState/Prefs.
  */
 class MainActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var core: CoreView
+    private lateinit var hudBackground: HudBackgroundView
+    private lateinit var micMeter: MicMeterView
+    private lateinit var micLabel: TextView
+    private lateinit var partialText: TextView
     private lateinit var titleText: TextView
     private lateinit var modeText: TextView
     private lateinit var telemetryText: TextView
@@ -52,6 +59,7 @@ class MainActivity : Activity() {
     private lateinit var armorSwitch: Switch
     private lateinit var ecoSwitch: Switch
     private lateinit var bootSwitch: Switch
+    private lateinit var beepSwitch: Switch
     private lateinit var rootLayout: LinearLayout
     private val panels = mutableListOf<LinearLayout>()
     private val labels = mutableListOf<TextView>()
@@ -60,7 +68,7 @@ class MainActivity : Activity() {
     private val pollRunnable = object : Runnable {
         override fun run() {
             refreshUi()
-            main.postDelayed(this, 600)
+            main.postDelayed(this, 300)
         }
     }
 
@@ -80,9 +88,11 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun panelBackground(): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = dp(16).toFloat()
-        setColor(panelColor())
+    private fun panelBackground(): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(panelColor(), bgColor())
+    ).apply {
+        cornerRadius = dp(18).toFloat()
         setStroke(2, panelStroke())
     }
 
@@ -105,7 +115,8 @@ class MainActivity : Activity() {
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = panelBackground()
-            setPadding(dp(16), dp(13), dp(16), dp(13))
+            elevation = dp(6).toFloat()
+            setPadding(dp(17), dp(14), dp(17), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -156,16 +167,16 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         JarvisState.armor = Prefs.armor(this)
         JarvisState.eco = Prefs.eco(this)
+        restoreMutedStreamsIfIdle()
 
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(bgColor())
-            setPadding(dp(20), dp(34), dp(20), dp(34))
+            setPadding(dp(20), dp(30), dp(20), dp(34))
         }
 
         core = CoreView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(190), dp(190))
+            layoutParams = LinearLayout.LayoutParams(dp(232), dp(232))
             contentDescription = "Núcleo do JARVIS"
         }
         rootLayout.addView(core)
@@ -190,6 +201,36 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(5), dp(8), dp(4))
         }
         rootLayout.addView(modeText)
+
+        rootLayout.addView(TextView(this).apply {
+            text = "assistente pessoal · de plantão pelo senhor"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#6fa8c4"))
+            letterSpacing = 0.08f
+        })
+
+        // Medidor de nível do microfone + o que ele está ouvindo agora.
+        micLabel = label("MICROFONE").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(18), 0, dp(6))
+        }
+        rootLayout.addView(micLabel)
+        micMeter = MicMeterView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
+            )
+            contentDescription = "Nível do microfone"
+        }
+        rootLayout.addView(micMeter)
+        partialText = TextView(this).apply {
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(accentSoft())
+            setPadding(dp(10), dp(6), dp(10), 0)
+            minHeight = dp(22)
+        }
+        rootLayout.addView(partialText)
 
         telemetryText = valueText(14f).apply { typeface = Typeface.MONOSPACE }
         rootLayout.addView(panel("TELEMETRIA", telemetryText))
@@ -280,9 +321,27 @@ class MainActivity : Activity() {
         bootSwitch = toggleRow(
             "Religar plantão ao ligar o celular", Prefs.bootStart(this)
         ) { value -> Prefs.setBootStart(this, value) }
+        beepSwitch = toggleRow(
+            "Silenciar apito do microfone", Prefs.silenceBeep(this)
+        ) { value ->
+            Prefs.setSilenceBeep(this, value)
+            if (JarvisService.running) {
+                startService(
+                    Intent(this, JarvisService::class.java)
+                        .setAction(JarvisService.ACTION_REFRESH_SETTINGS)
+                )
+            }
+        }
         modesBox.addView(armorSwitch)
         modesBox.addView(ecoSwitch)
         modesBox.addView(bootSwitch)
+        modesBox.addView(beepSwitch)
+        modesBox.addView(valueText(12f).apply {
+            text = "Silenciar apito muta os sons de sistema/notificação " +
+                "durante o plantão (alarme e a voz do JARVIS continuam). " +
+                "Tudo volta ao normal ao desligar o plantão."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
         rootLayout.addView(panel("MODOS", modesBox))
 
         logText = valueText(12.5f).apply {
@@ -301,7 +360,7 @@ class MainActivity : Activity() {
         })
 
         rootLayout.addView(TextView(this).apply {
-            text = "JARVIS v3.0 — de plantão pelo senhor"
+            text = "JARVIS v4.0 — de plantão pelo senhor"
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#4d7d99"))
@@ -309,9 +368,13 @@ class MainActivity : Activity() {
         })
 
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(bgColor())
             isFillViewport = true
+            isVerticalScrollBarEnabled = false
             addView(rootLayout)
+        }
+        hudBackground = HudBackgroundView(this).apply {
+            armor = Prefs.armor(this@MainActivity)
+            eco = Prefs.eco(this@MainActivity)
         }
 
         // Splash rápida de inicialização
@@ -332,6 +395,7 @@ class MainActivity : Activity() {
             })
         }
         val frame = FrameLayout(this).apply {
+            addView(hudBackground)
             addView(scroll)
             addView(splash)
         }
@@ -368,8 +432,9 @@ class MainActivity : Activity() {
     }
 
     private fun applyTheme() {
-        rootLayout.setBackgroundColor(bgColor())
-        (rootLayout.parent as? View)?.setBackgroundColor(bgColor())
+        hudBackground.armor = Prefs.armor(this)
+        hudBackground.eco = Prefs.eco(this)
+        hudBackground.invalidate()
         panels.forEach { it.background = panelBackground() }
         labels.forEach { it.setTextColor(accent()) }
         quickButtons.forEach {
@@ -395,6 +460,22 @@ class MainActivity : Activity() {
         core.armor = Prefs.armor(this)
         core.eco = Prefs.eco(this)
         core.invalidate()
+        micMeter.armor = Prefs.armor(this)
+        micMeter.eco = Prefs.eco(this)
+        micMeter.active = running
+        micMeter.invalidate()
+        micLabel.text = when {
+            !running -> "MICROFONE — DESLIGADO"
+            mode == "ACORDADO" || JarvisState.hearing -> "MICROFONE — OUVINDO O SENHOR"
+            mode == "FALANDO" -> "MICROFONE — PAUSADO (FALANDO)"
+            mode == "PENSANDO" -> "MICROFONE — PAUSADO (PENSANDO)"
+            else -> "MICROFONE — DE PLANTÃO"
+        }
+        partialText.text = when {
+            JarvisState.partialHeard.isNotBlank() -> "“${JarvisState.partialHeard}”"
+            running && mode == "SENTINELA" -> "chame “JARVIS” para falar comigo"
+            else -> ""
+        }
         toggleButton.text = if (running) "DESLIGAR PLANTÃO" else "LIGAR PLANTÃO"
 
         if (armorSwitch.isChecked != Prefs.armor(this)) {
@@ -408,7 +489,7 @@ class MainActivity : Activity() {
         telemetryText.text = buildString {
             append("ESTADO   $mode\n")
             append("BATERIA  ${if (level >= 0) "$level%" else "—"}\n")
-            append("MIC      ${JarvisState.micStatus}\n")
+            append("MIC      ${JarvisState.micStatus} (${JarvisState.micEngine})\n")
             append("CÉREBRO  ${JarvisState.brainStatus}")
         }
         heardText.text = JarvisState.lastHeard
@@ -436,6 +517,21 @@ class MainActivity : Activity() {
 
         val entries = synchronized(JarvisState.log) { JarvisState.log.toList() }
         logText.text = if (entries.isEmpty()) "sem interações ainda" else entries.joinToString("\n")
+    }
+
+    /**
+     * Se o serviço foi morto sem restaurar os volumes do anti-apito,
+     * desmuta aqui ao abrir o app (só quando o plantão não está rodando).
+     */
+    private fun restoreMutedStreamsIfIdle() {
+        if (JarvisService.running) return
+        val muted = Prefs.mutedStreams(this)
+        if (muted.isEmpty()) return
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            muted.forEach { am.adjustStreamVolume(it, AudioManager.ADJUST_UNMUTE, 0) }
+        } catch (_: Exception) {}
+        Prefs.setMutedStreams(this, emptySet())
     }
 
     private fun sendCommand(command: String) {

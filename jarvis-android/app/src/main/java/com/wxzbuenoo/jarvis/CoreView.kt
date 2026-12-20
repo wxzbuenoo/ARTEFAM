@@ -19,6 +19,8 @@ import kotlin.math.sin
  * - DESLIGADO: apagado
  * Tema armadura troca azul/ciano por vermelho/dourado.
  * Modo econômico reduz brilho e animação.
+ * v4: anéis segmentados contra-girando e núcleo que reage ao nível
+ * real do microfone (JarvisState.micLevel) quando acordado.
  */
 class CoreView(context: Context) : View(context) {
 
@@ -80,6 +82,32 @@ class CoreView(context: Context) : View(context) {
         paint.alpha = (150 * dim).toInt()
         canvas.drawCircle(cx, cy, r * 0.58f, paint)
 
+        // Nível real do microfone (0..1), com queda se ficar velho.
+        val micFresh = System.currentTimeMillis() - JarvisState.micLevelAt < 450
+        val mic = if (micFresh && mode != "DESLIGADO") JarvisState.micLevel else 0f
+
+        // Anéis segmentados contra-girando (detalhe HUD v4)
+        if (mode != "DESLIGADO" && !eco) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            val rectOuter = RectF(cx - r * 0.97f, cy - r * 0.97f, cx + r * 0.97f, cy + r * 0.97f)
+            paint.strokeWidth = r * 0.016f
+            paint.color = accent()
+            paint.alpha = (110 * dim).toInt()
+            val a1 = ((t * 10) % 360).toFloat()
+            canvas.drawArc(rectOuter, a1, 70f, false, paint)
+            canvas.drawArc(rectOuter, a1 + 180f, 70f, false, paint)
+            val rectMid = RectF(cx - r * 0.67f, cy - r * 0.67f, cx + r * 0.67f, cy + r * 0.67f)
+            paint.strokeWidth = r * 0.022f
+            paint.color = accentSoft()
+            paint.alpha = (150 * dim).toInt()
+            val a2 = (-(t * 16) % 360).toFloat()
+            canvas.drawArc(rectMid, a2, 46f, false, paint)
+            canvas.drawArc(rectMid, a2 + 120f, 46f, false, paint)
+            canvas.drawArc(rectMid, a2 + 240f, 46f, false, paint)
+            paint.strokeCap = Paint.Cap.BUTT
+        }
+
         // Marcas giratórias (HUD)
         if (mode != "DESLIGADO" && !eco) {
             val speed = if (mode == "PENSANDO") 90.0 else 14.0
@@ -130,14 +158,23 @@ class CoreView(context: Context) : View(context) {
             }
         }
 
-        // Núcleo central
+        // Anel de voz: expande com o nível real do microfone ao acordar.
+        if (mic > 0.03f && (mode == "ACORDADO" || mode == "SENTINELA")) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = r * 0.03f
+            paint.color = accentSoft()
+            paint.alpha = (60 + 180 * mic).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, r * (0.30f + 0.16f * mic), paint)
+        }
+
+        // Núcleo central (respira com o pulso e com a voz do senhor)
         paint.style = Paint.Style.FILL
         paint.color = accentSoft()
         paint.alpha = ((140 + 115 * pulse) * dim).toInt().coerceIn(0, 255)
-        canvas.drawCircle(cx, cy, r * (0.20f + 0.02f * pulse), paint)
+        canvas.drawCircle(cx, cy, r * (0.20f + 0.02f * pulse + 0.035f * mic), paint)
         paint.color = Color.WHITE
         paint.alpha = ((90 + 120 * pulse) * dim).toInt().coerceIn(0, 255)
-        canvas.drawCircle(cx, cy, r * 0.10f, paint)
+        canvas.drawCircle(cx, cy, r * (0.10f + 0.015f * mic), paint)
 
         if (mode != "DESLIGADO") postInvalidateDelayed(if (eco) 160 else 33)
     }

@@ -21,6 +21,16 @@ object JarvisState {
     @Volatile var armor: Boolean = false
     @Volatile var eco: Boolean = false
 
+    /** Nível do microfone 0..1 (onRmsChanged), para o medidor do painel. */
+    @Volatile var micLevel: Float = 0f
+    @Volatile var micLevelAt: Long = 0L
+    /** True enquanto ele está captando fala (onBeginningOfSpeech). */
+    @Volatile var hearing: Boolean = false
+    /** Texto parcial sendo ouvido agora (só quando acordado/chamado). */
+    @Volatile var partialHeard: String = ""
+    /** Motor de reconhecimento em uso: "no aparelho" ou "Google". */
+    @Volatile var micEngine: String = "—"
+
     val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val protocols: MutableList<Protocol> = Collections.synchronizedList(mutableListOf())
 
