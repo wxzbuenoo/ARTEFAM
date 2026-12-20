@@ -1132,6 +1132,19 @@ speak("Seletor aberto, senhor.")
                 command.startsWith("procura ") -> webSearch(command)
             command.contains("briefing") -> briefing()
             phoneCommand(command) -> Unit // controle do celular (v10)
+            command.contains("virus") ||
+                command.contains("diagnostico de seguranca") ||
+                command.contains("seguranca do celular") ||
+                command.contains("verifica a seguranca") -> securityScan()
+            command.contains("play protect") -> {
+                SecurityCheck.openPlayProtect(this)
+                speak("Play Protect aberto, senhor. Toque em verificar.")
+            }
+            command.contains("limpa o cache") ||
+                command.contains("limpar cache") -> {
+                val freed = SecurityCheck.clearOwnCache(this)
+                speak("Cache do JARVIS limpo, senhor. $freed megabytes liberados.")
+            }
             command.contains("diagnostico") -> diagnostico()
             command.contains("comandos") || command == "ajuda" ->
                 speak("Comandos: liga a lanterna, ativa o não perturbe, abre o YouTube, volume, brilho, onde eu estou, ler notificações, briefing, resumo do dia, tarefas, nova tarefa, conclui tarefa, registra Pix, meu investimento, prática de pontuação, pesquisa, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico, Artefam e perguntas livres, senhor.")
@@ -2066,6 +2079,24 @@ speak("Seletor aberto, senhor.")
             who to message
         } else {
             rest to ""
+        }
+    }
+
+    /** v12: diagnóstico de segurança honesto (não é antivírus). */
+    private fun securityScan() {
+        thinking = true
+        JarvisState.mode = "PENSANDO"
+        stopListening()
+        thread(name = "jarvis-seguranca") {
+            val report = try {
+                SecurityCheck.scan(this)
+            } catch (_: Exception) {
+                null
+            }
+            speak(
+                report?.spoken
+                    ?: "Não consegui verificar agora, senhor."
+            )
         }
     }
 

@@ -36,6 +36,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.speech.tts.TextToSpeech
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /**
  * Painel de controle do JARVIS (v10, simples): núcleo, estado e botões
@@ -92,6 +93,8 @@ class MainActivity : Activity() {
     private lateinit var voiceText: TextView
     private lateinit var appField: EditText
     private lateinit var phoneText: TextView
+    private lateinit var securityText: TextView
+    private lateinit var securityFindingsBox: LinearLayout
 
     companion object {
         const val EXTRA_SHARE_GI = "share_gi"
@@ -483,6 +486,68 @@ class MainActivity : Activity() {
             setTextColor(Color.parseColor("#8fc3de"))
         })
         moreBox.addView(panel("CONTROLE DO CELULAR", phoneBox))
+
+        // Segurança do celular (v12): diagnóstico honesto, não é antivírus.
+        val securityBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        securityBox.addView(valueText(13f).apply {
+            text = "O JARVIS aponta sinais suspeitos: aplicativo fora da " +
+                "Play Store, permissão perigosa, acessibilidade, ler " +
+                "notificações, sobrepor a tela e administrador do aparelho. " +
+                "Quem detecta vírus de verdade é o Play Protect do Google. " +
+                "Nada é apagado sozinho: desinstalar sempre confirma na " +
+                "tela do sistema, com o seu toque."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
+        securityText = valueText(14f).apply {
+            text = "Ainda não verificado. Toque em VERIFICAR AGORA ou " +
+                "fale \"JARVIS, verifica vírus\"."
+        }
+        securityBox.addView(securityText)
+        val securityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        securityRow.addView(quickButton("VERIFICAR AGORA", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                runSecurityScan()
+            }
+        })
+        securityRow.addView(quickButton("PLAY PROTECT", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                SecurityCheck.openPlayProtect(this@MainActivity)
+            }
+        })
+        securityBox.addView(securityRow)
+        securityFindingsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        securityBox.addView(securityFindingsBox)
+        val cleanRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        cleanRow.addView(quickButton("LIMPAR CACHE DO JARVIS", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                val freed = SecurityCheck.clearOwnCache(this@MainActivity)
+                Toast.makeText(
+                    this@MainActivity,
+                    "Cache do JARVIS limpo: $freed MB",
+                    Toast.LENGTH_SHORT
+                ).show()
+                runSecurityScan()
+            }
+        })
+        cleanRow.addView(quickButton("VER DOWNLOADS", "").apply {
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                SecurityCheck.openDownloads(this@MainActivity)
+            }
+        })
+        securityBox.addView(cleanRow)
+        moreBox.addView(panel("SEGURANÇA DO CELULAR", securityBox))
 
         // Privacidade da escuta (v6): sentinela estrito ou só no botão.
         val privacyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1355,6 +1420,76 @@ class MainActivity : Activity() {
             "resposta da Gi guardada" else "nenhum pedido para responder"
         refreshUi()
         if (target != null) sendCommand("resposta da gi")
+    }
+
+    /** v12: roda o diagnóstico de segurança e monta a lista no painel. */
+    private fun runSecurityScan() {
+        securityText.text = "Verificando, senhor..."
+        securityFindingsBox.removeAllViews()
+        thread(name = "jarvis-seguranca-painel") {
+            val report = try {
+                SecurityCheck.scan(this)
+            } catch (_: Exception) {
+                null
+            }
+            main.post {
+                if (report == null) {
+                    securityText.text = "Não consegui verificar agora."
+                    return@post
+                }
+                val header = if (report.findings.isEmpty()) {
+                    "Nenhum sinal suspeito encontrado."
+                } else {
+                    "${report.findings.size} ponto(s) de atenção:"
+                }
+                securityText.text = header + "\n" +
+                    report.summaryLines.joinToString("\n") +
+                    "\nCache do JARVIS: ${report.cacheMb} MB"
+                report.findings.forEach { finding ->
+                    securityFindingsBox.addView(valueText(14f).apply {
+                        text = "• ${finding.title}\n${finding.detail}"
+                        setPadding(0, dp(10), 0, 0)
+                    })
+                    val pkg = finding.packageName
+                    if (pkg != null) {
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                        }
+                        row.addView(quickButton("CONFIGURAÇÕES", "").apply {
+                            setOnClickListener {
+                                it.performHapticFeedback(
+                                    HapticFeedbackConstants.VIRTUAL_KEY
+                                )
+                                SecurityCheck.openAppSettings(
+                                    this@MainActivity, pkg
+                                )
+                            }
+                        })
+                        row.addView(quickButton("DESINSTALAR", "").apply {
+                            setOnClickListener {
+                                it.performHapticFeedback(
+                                    HapticFeedbackConstants.VIRTUAL_KEY
+                                )
+                                SecurityCheck.openUninstall(
+                                    this@MainActivity, pkg
+                                )
+                            }
+                        })
+                        securityFindingsBox.addView(row)
+                    }
+                }
+                if (report.downloads.isNotEmpty()) {
+                    securityFindingsBox.addView(valueText(14f).apply {
+                        text = "Arquivos grandes ou antigos nos Downloads " +
+                            "(você decide, nada é apagado sozinho):\n" +
+                            report.downloads.joinToString("\n") {
+                                "• ${it.name} — ${it.sizeMb} MB, ${it.dateText}"
+                            }
+                        setPadding(0, dp(12), 0, 0)
+                    })
+                }
+            }
+        }
     }
 
     private fun sendCommand(command: String) {

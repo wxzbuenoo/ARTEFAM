@@ -276,6 +276,36 @@ nuvem, gratuita e sem chave/cadastro** (`CloudVoice.kt`):
   máximo 1 frase curta, sem recapitular o pedido dele.
 
 
+## v12 — diagnóstico de segurança do celular (honesto)
+
+O Lucas pediu um "sistema de captura de vírus" com diagnóstico geral e
+limpeza. Limite honesto, escrito no painel: **um app comum não é
+antivírus de verdade e não pode apagar vírus** — quem detecta vírus é o
+**Play Protect** do Google. O JARVIS aponta os sinais suspeitos:
+
+- Painel **SEGURANÇA DO CELULAR** (Mais opções) e comando de voz
+  **"JARVIS, verifica vírus"** / **"diagnóstico de segurança"**.
+  Resultado falado curto: quantos pontos de atenção e o principal;
+  a lista completa fica no painel, em linguagem simples.
+- Verifica: **apps instalados fora da Play Store**; **permissões
+  perigosas** concedidas (SMS, registro de ligações, instalar outros
+  apps); **acessibilidade ligada** (pode ler a tela e tocar por você);
+  **apps que leem notificações**; **administrador do aparelho**;
+  **sobrepor a tela**; resumo de quantos apps têm acesso a
+  **microfone, câmera e localização**; **armazenamento** cheio,
+  **bateria** e **versão do Android**/atualização de segurança.
+- Cada app suspeito tem botões **CONFIGURAÇÕES** e **DESINSTALAR** —
+  quem confirma é o Lucas, na tela do sistema. Nada é apagado sozinho.
+- Botão **PLAY PROTECT** abre a verificação oficial do Google Play
+  (por voz: "JARVIS, play protect").
+- **Limpeza segura**: botão para limpar só o **cache do próprio
+  JARVIS** (por voz: "limpa o cache") e lista dos **downloads grandes
+  ou antigos** para o Lucas decidir — nenhum arquivo dele é apagado
+  pelo app.
+- Para enxergar os apps instalados, a v12 declara a permissão
+  `QUERY_ALL_PACKAGES`; ela só é usada nesta verificação, no aparelho.
+
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)
@@ -384,6 +414,7 @@ jarvis-android/
 │       ├── BluetoothHelper.kt     Bluetooth: estado, pareados, conectados
 │       ├── PhoneControl.kt        controle do celular (lanterna, DND, apps...)
 │       ├── JarvisNotificationListener.kt  notificações (só com autorização)
+│       ├── SecurityCheck.kt       diagnóstico de segurança (v12)
 │       ├── GiFunctions.kt         funções estilo Gi: tarefas, investimento, pontuação
 │       ├── GiBridge.kt            ponte com a Gi: fila de pedidos + endpoint
 │       ├── Updater.kt             atualização dentro do app (update.json)

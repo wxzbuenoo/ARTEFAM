@@ -1,7 +1,7 @@
 {
-  "versionCode": 11,
-  "versionName": "11.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1162484173252759/h34moihnp84o4kvv3gplh0jp/app-debug.apk",
-  "sha256": "ea4014ac6138edf3ce99eca543cde429dd4d40d9c212028ce92cc7a48dd3ee58",
-  "notes": "Voz neural de verdade na nuvem (Antônio, masculina) com seletor de vozes e prévia no painel, cache local e reserva automática para a voz do aparelho sem internet. Execução silenciosa: comando óbvio sem resumo nem explicação. Link válido até 22/12/2026 de manhã; renovar a cada versão."
+  "versionCode": 12,
+  "versionName": "12.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/1173180238790963/qc3809ob01q64bakraiayzvd/app-debug.apk",
+  "sha256": "8074d1a4dc88d5506fc8ffc4bb2b41e04322819aff424f8bc96d41269c39d26b",
+  "notes": "Diagnóstico de segurança honesto: painel SEGURANÇA DO CELULAR e comando 'verifica vírus' apontam apps fora da Play Store, permissões perigosas, acessibilidade, notificações, sobrepor tela e admin; botão Play Protect abre a verificação oficial; limpeza só do cache do JARVIS e lista de downloads grandes/antigos. Não é antivírus e nada é apagado sozinho. Link válido até 22/12/2026 de manhã; renovar a cada versão."
 }
