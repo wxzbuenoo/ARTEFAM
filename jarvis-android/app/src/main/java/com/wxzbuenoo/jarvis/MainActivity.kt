@@ -39,8 +39,12 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Painel de controle do JARVIS (v10, simples): núcleo, estado e botões
- * grandes do essencial na frente; o resto recolhido em MAIS OPÇÕES.
+ * Painel do JARVIS (v19, limpo): só núcleo, estado em frase simples,
+ * agentes e os botões Plantão/Falar/Resumo. Sem "Mais opções" e sem
+ * listas de informação — tudo continua funcionando por comando de voz
+ * ("JARVIS, comandos" lista falado). Toque só aparece quando é
+ * necessário: permitir microfone, autorizar notificações, instalar
+ * atualização ou enviar pedido pra Gi.
  * (HUD v6): fundo com grade e brilho, núcleo
  * animado maior reagindo ao estado e ao nível do microfone, medidor de mic
  * ao vivo, telemetria, protocolos, memória, anotações, ajustes de voz,
@@ -92,11 +96,8 @@ class MainActivity : Activity() {
     private lateinit var taskField: EditText
     private lateinit var investText: TextView
     private lateinit var moreBox: LinearLayout
-    private var previewTts: TextToSpeech? = null
-    private lateinit var deviceVoiceBox: LinearLayout
-    private lateinit var moreToggleButton: Button
-    private var moreExpanded = false
-    private lateinit var voiceText: TextView
+    private lateinit var actionButton: Button
+    private var actionKind = ""
     private lateinit var appField: EditText
     private lateinit var phoneText: TextView
     private lateinit var securityText: TextView
@@ -113,7 +114,7 @@ class MainActivity : Activity() {
     private val pollRunnable = object : Runnable {
         override fun run() {
             refreshUi()
-            main.postDelayed(this, 300)
+            main.postDelayed(this, 400)
         }
     }
 
@@ -349,21 +350,13 @@ class MainActivity : Activity() {
         }
         rootLayout.addView(permissionButton)
 
-        rootLayout.addView(TextView(this).apply {
-            text = "sua IA própria · funciona sozinho, sem depender da Gi"
-            textSize = 11.5f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#6fa8c4"))
-            letterSpacing = 0.08f
-        })
-
         // Medidor de nível do microfone + o que ele está ouvindo agora.
         micLabel = label("MICROFONE").apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(18), 0, dp(6))
             visibility = View.GONE // v15: fora da tela principal
         }
-        rootLayout.addView(micLabel)
+        // v19: diagnóstico do microfone fora da tela.
         micMeter = MicMeterView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
@@ -371,7 +364,6 @@ class MainActivity : Activity() {
             contentDescription = "Nível do microfone"
             visibility = View.GONE // v15: diagnóstico fica em Mais
         }
-        rootLayout.addView(micMeter)
         partialText = TextView(this).apply {
             textSize = 13f
             gravity = Gravity.CENTER
@@ -380,7 +372,6 @@ class MainActivity : Activity() {
             minHeight = dp(22)
             visibility = View.GONE // v15: tela principal limpa
         }
-        rootLayout.addView(partialText)
 
         toggleButton = Button(this).apply {
             textSize = 17f
@@ -409,8 +400,7 @@ class MainActivity : Activity() {
             sendCommand("resumo do dia")
         })
         rootLayout.addView(essentialRow1)
-        // v15: Tarefas/Pedir pra Gi/Lanterna/Não perturbe foram
-        // para dentro de Mais (atalhos) — frente só com 4 botões.
+        // v19: frente só com Plantão/Falar/Resumo; o resto é por voz.
         // v17: os 6 agentes como selos coloridos, sem poluir.
         val agentsTitle = TextView(this).apply {
             text = "6 AGENTES ATIVOS"
@@ -465,46 +455,42 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, 0)
         })
 
-        // O resto recolhido (v10): nada foi removido, só saiu da frente.
-        moreToggleButton = Button(this).apply {
-            text = "MAIS  ▾"
+        // v19: sem "Mais opções". Um único botão simples aparece só
+        // quando um toque é necessário (autorizar notificações,
+        // instalar atualização, enviar pedido pra Gi).
+        actionButton = Button(this).apply {
             textSize = 15f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(accentSoft())
-            background = buttonBackground()
+            setTextColor(Color.parseColor("#02131f"))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.parseColor("#ffb74d"))
+            }
             stateListAnimator = null
+            elevation = dp(10).toFloat()
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
-            ).apply { topMargin = dp(22) }
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(60)
+            ).apply { topMargin = dp(24) }
+            visibility = View.GONE
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                moreExpanded = !moreExpanded
-                text = if (moreExpanded) "MAIS  ▴" else "MAIS  ▾"
-                if (moreExpanded) {
-                    moreBox.alpha = 0f
-                    moreBox.translationY = dp(18).toFloat()
-                    moreBox.visibility = View.VISIBLE
-                    moreBox.animate().alpha(1f).translationY(0f)
-                        .setDuration(320)
-                        .setInterpolator(DecelerateInterpolator()).start()
-                } else {
-                    moreBox.animate().alpha(0f).translationY(dp(12).toFloat())
-                        .setDuration(180)
-                        .withEndAction { moreBox.visibility = View.GONE }.start()
+                pressFx(it)
+                when (actionKind) {
+                    "update" -> downloadUpdateFromPanel()
+                    "notify" -> PhoneControl.openNotificationAccess(this@MainActivity)
+                    "gi" -> shareGiRequests()
                 }
             }
-        }.also { quickButtons.add(it) }
-        rootLayout.addView(moreToggleButton)
+        }
+        rootLayout.addView(actionButton)
+
+        // Painéis internos antigos: construídos mas NUNCA mostrados
+        // (v19). As funções seguem vivas por voz e pelos fluxos de
+        // toque necessário acima; nada de lista de informação na tela.
         moreBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
         }
-        rootLayout.addView(moreBox)
-
 
         // v15: atalhos que saíram da frente + agentes nomeados.
         val shortcutBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1065,87 +1051,6 @@ class MainActivity : Activity() {
         memoryText = valueText(14f)
         moreBox.addView(panel("MEMÓRIA E ANOTAÇÕES", memoryText))
 
-        // Ajustes de voz
-        val voiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        voiceText = valueText(14f)
-        voiceBox.addView(voiceText)
-        // v11: seletor de vozes — tocar ouve a prévia, USAR salva a escolha.
-        voiceBox.addView(valueText(13f).apply {
-            text = "SELETOR DE VOZES — toque numa voz para ouvir, " +
-                "depois em USAR ESTA VOZ. A escolha fica salva. " +
-                "Por voz: \"mudar a voz\"."
-        })
-        for (option in CloudVoice.CLOUD_VOICES) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(quickButton(option.label, "").apply {
-                setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    previewCloudVoice(option.id)
-                }
-            })
-            row.addView(quickButton("USAR ESTA VOZ", "").apply {
-                setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    useVoice(option.id)
-                }
-            })
-            voiceBox.addView(row)
-        }
-        voiceBox.addView(valueText(13f).apply { text = "Vozes deste aparelho:" })
-        deviceVoiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        voiceBox.addView(deviceVoiceBox)
-        loadDeviceVoices()
-        val voiceDownloadRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        voiceDownloadRow.addView(quickButton("BAIXAR VOZ DE ALTA QUALIDADE", "").apply {
-            setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                openTtsSettings()
-            }
-        })
-        voiceBox.addView(voiceDownloadRow)
-        voiceBox.addView(valueText(13f).apply { text = "Velocidade da voz" })
-        val rateBar = SeekBar(this).apply {
-            max = 100
-            progress = ((Prefs.voiceRate(this@MainActivity) - 0.6f) / 1.0f * 100).toInt()
-        }
-        voiceBox.addView(rateBar)
-        voiceBox.addView(valueText(13f).apply { text = "Tom da voz (grave ↔ agudo)" })
-        val pitchBar = SeekBar(this).apply {
-            max = 100
-            progress = ((Prefs.voicePitch(this@MainActivity) - 0.5f) / 1.0f * 100).toInt()
-        }
-        voiceBox.addView(pitchBar)
-        val voiceListener = object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (!fromUser) return
-                Prefs.setVoice(
-                    this@MainActivity,
-                    0.6f + rateBar.progress / 100f,
-                    0.5f + pitchBar.progress / 100f
-                )
-            }
-            override fun onStartTrackingTouch(bar: SeekBar?) {}
-            override fun onStopTrackingTouch(bar: SeekBar?) {
-                sendCommand("status")
-            }
-        }
-        rateBar.setOnSeekBarChangeListener(voiceListener)
-        pitchBar.setOnSeekBarChangeListener(voiceListener)
-        val voicePresetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        voicePresetRow.addView(quickButton("VOZ JARVIS NATURAL", "voz jarvis natural"))
-        voicePresetRow.addView(quickButton("TESTAR A VOZ", "quem é você"))
-        voiceBox.addView(voicePresetRow)
-        voiceBox.addView(valueText(12f).apply {
-            text = "Voz JARVIS natural SEMPRE ativa: personalidade do filme, " +
-                "sem voz robótica, reaplicada sozinha a cada fala. Usa a voz " +
-                "mais humanizada do aparelho, ritmo calmo e pausas naturais " +
-                "(aproximação de estilo, sem clonar o ator)."
-            setTextColor(Color.parseColor("#8fc3de"))
-        })
-        moreBox.addView(panel("AJUSTES DE VOZ", voiceBox))
-
         // Prepara o Pix (v8): nunca executa, só prepara
         val pixBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pixBox.addView(valueText(13f).apply {
@@ -1340,14 +1245,6 @@ class MainActivity : Activity() {
             setOnClickListener { openBatterySettings() }
         })
 
-        rootLayout.addView(TextView(this).apply {
-            text = "JARVIS v${Updater.currentVersionName(this@MainActivity)} — de plantão pelo senhor"
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#4d7d99"))
-            setPadding(0, dp(10), 0, 0)
-        })
-
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
@@ -1384,23 +1281,20 @@ class MainActivity : Activity() {
         rootLayout.alpha = 0f
         rootLayout.translationY = dp(22).toFloat()
         rootLayout.animate().alpha(1f).translationY(0f).setDuration(650)
-            .setStartDelay(650).setInterpolator(DecelerateInterpolator()).start()
+            .setStartDelay(150).setInterpolator(DecelerateInterpolator()).start()
         ObjectAnimator.ofFloat(splash, View.ALPHA, 1f, 0f).apply {
-            duration = 650
-            startDelay = 750
+            duration = 350
+            startDelay = 250
             interpolator = DecelerateInterpolator()
             start()
         }
-        main.postDelayed({ frame.removeView(splash) }, 1500)
+        main.postDelayed({ frame.removeView(splash) }, 700)
 
         requestPermissionsIfNeeded()
         if (intent?.getBooleanExtra(EXTRA_SHARE_GI, false) == true) {
             main.postDelayed({ shareGiRequests() }, 400)
         }
-        if (intent?.getBooleanExtra("abrir_voz", false) == true) {
-            moreExpanded = true
-            moreBox.visibility = View.VISIBLE
-        }
+        // v19: sem seletor de voz; a voz atual fica fixa e quieta.
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -1409,10 +1303,7 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra(EXTRA_SHARE_GI, false) == true) {
             main.postDelayed({ shareGiRequests() }, 300)
         }
-        if (intent?.getBooleanExtra("abrir_voz", false) == true) {
-            moreExpanded = true
-            moreBox.visibility = View.VISIBLE
-        }
+        // v19: sem seletor de voz; a voz atual fica fixa e quieta.
     }
 
     override fun onResume() {
@@ -1502,7 +1393,7 @@ class MainActivity : Activity() {
         permissionBanner.visibility = if (micOk) View.GONE else View.VISIBLE
         permissionButton.visibility = if (micOk) View.GONE else View.VISIBLE
         // v13: estado em pt-BR simples, direto do serviço.
-        modeText.text = when {
+        val modeLabel = when {
             !micOk -> "Preciso da permissão do microfone"
             !running -> "Desligado"
             mode == "FALANDO" -> "Falando com você"
@@ -1515,215 +1406,53 @@ class MainActivity : Activity() {
                 "Ligando a escuta..."
             else -> "Ouvindo você — é só chamar JARVIS"
         }
+        if (modeText.text.toString() != modeLabel) modeText.text = modeLabel
         core.mode = mode
         core.armor = Prefs.armor(this)
         core.eco = Prefs.eco(this)
-        core.invalidate()
-        micMeter.armor = Prefs.armor(this)
-        micMeter.eco = Prefs.eco(this)
-        micMeter.active = running
-        micMeter.invalidate()
-        micLabel.text = when {
-            !micOk -> "MICROFONE — SEM PERMISSÃO"
-            !running -> "MICROFONE — DESLIGADO"
-            else -> "MICROFONE — " + JarvisState.listenStatus.uppercase() +
-                " (" + JarvisState.micEngine + ")"
+        // v19: o núcleo se anima sozinho; sem invalidate forçado aqui.
+        if (hudBackground.armor != core.armor ||
+            hudBackground.eco != core.eco
+        ) {
+            hudBackground.armor = core.armor
+            hudBackground.eco = core.eco
+            hudBackground.invalidate()
         }
-        partialText.text = when {
-            !micOk -> "toque em PERMITIR MICROFONE para eu voltar a ouvir"
-            JarvisState.lastError.isNotBlank() &&
-                JarvisState.listenStatus == "Reiniciando escuta" ->
-                JarvisState.lastError
-            JarvisState.partialHeard.isNotBlank() -> "“${JarvisState.partialHeard}”"
-            mode == "IGNORANDO" -> "não estou ouvindo o vídeo, senhor"
-            running && mode == "SENTINELA" ->
-                "só estou procurando o nome “JARVIS” — nada é guardado"
-            running && mode == "BOTAO" -> "toque no núcleo para falar"
-            !running -> "ligue o plantão para falar comigo"
+        val toggleLabel = if (running) "DESLIGAR PLANTÃO" else "LIGAR PLANTÃO"
+        if (toggleButton.text.toString() != toggleLabel) {
+            toggleButton.text = toggleLabel
+        }
+
+        // v19: botão único só quando um toque é necessário.
+        val updateReady = Prefs.updateAvailableCode(this) >
+            Updater.currentVersionCode(this) ||
+            JarvisState.updateAvailable.isNotBlank()
+        actionKind = when {
+            updateReady -> "update"
+            Prefs.notifyInstant(this) &&
+                !PhoneControl.notificationAccessGranted(this) -> "notify"
+            GiBridge.pending(this).isNotEmpty() -> "gi"
             else -> ""
         }
-        toggleButton.text = if (running) "DESLIGAR PLANTÃO" else "LIGAR PLANTÃO"
-
-        if (armorSwitch.isChecked != Prefs.armor(this)) {
-            armorSwitch.isChecked = Prefs.armor(this); applyTheme(); return
+        actionButton.text = when (actionKind) {
+            "update" -> "INSTALAR ATUALIZAÇÃO"
+            "notify" -> "AUTORIZAR NOTIFICAÇÕES"
+            "gi" -> "ENVIAR PEDIDO PRA GI"
+            else -> ""
         }
-        if (ecoSwitch.isChecked != Prefs.eco(this)) {
-            ecoSwitch.isChecked = Prefs.eco(this); applyTheme(); return
-        }
+        actionButton.visibility =
+            if (actionKind.isBlank()) View.GONE else View.VISIBLE
 
-        val level = batteryLevel()
-        telemetryText.text = buildString {
-            append("ESTADO   $mode\n")
-            append("BATERIA  ${if (level >= 0) "$level%" else "—"}\n")
-            append("ESCUTA   ${JarvisState.listenStatus}\n")
-            append("MIC      ${JarvisState.micStatus} (${JarvisState.micEngine})\n")
-            if (JarvisState.lastError.isNotBlank()) {
-                append("ÚLTIMO ERRO  ${JarvisState.lastError}\n")
-            }
-            append("CÉREBRO  ${JarvisState.brainStatus}\n")
-            append("MÍDIA    ${when {
-                JarvisState.mediaPlaying -> "outro app tocando (escuta pausada)"
-                Prefs.ignoreOtherApps(this@MainActivity) -> "nenhum outro app tocando"
-                else -> "ignorar outros apps desligado"
-            }}")
-        }
-        voiceText.text = "Voz escolhida: ${CloudVoice.labelFor(Prefs.selectedVoice(this))}\n" +
-            "Falando agora por: ${JarvisState.voiceSource}\n" +
-            "Voz em uso: ${JarvisState.voiceName}\n" + JarvisState.voiceNote
-        heardText.text = JarvisState.lastHeard
-        replyText.text = JarvisState.lastReply
-
-        val now = System.currentTimeMillis()
-        val protocols = synchronized(JarvisState.protocols) { JarvisState.protocols.toList() }
-        protocolsText.text = if (protocols.isEmpty()) {
-            "nenhum"
-        } else {
-            protocols.joinToString("\n") { p ->
-                val left = maxOf(0L, (p.endsAt - now) / 1000)
-                "${p.label} — ${left / 60}:${"%02d".format(left % 60)}"
-            }
-        }
-
-        val agents = JarvisState.agentsSnapshot()
-        val runningAgents = agents.filter { it.status == "rodando" }
-        agentsLine.text = if (runningAgents.isEmpty()) ""
+        val runningAgents = JarvisState.agentsSnapshot()
+            .filter { it.status == "rodando" }
+        val agentsLineText = if (runningAgents.isEmpty()) ""
             else "Trabalhando agora: " +
                 runningAgents.joinToString(" · ") { it.name }
-        agentsText.text = buildString {
-            append(JarvisState.namedAgents.mapIndexed { i, a ->
-                agentIcon(i) + " ${a.name} — ativo"
-            }.joinToString("\n") + "\n\n")
-            if (agents.isEmpty()) append("nenhuma tarefa rodando agora\n")
-            agents.take(8).forEach { a ->
-                append(
-                    when (a.status) {
-                        "rodando" -> "● "
-                        "cancelada" -> "✕ "
-                        else -> "✓ "
-                    } + a.name + " — " + a.status + "\n"
-                )
-            }
-            append(
-                "Várias coisas ao mesmo tempo: timer, lembrete e pedido " +
-                    "pra Gi rodam em segundo plano enquanto você fala outra " +
-                    "coisa. Chamar \"JARVIS\" cancela só a tarefa atual " +
-                    "falada e foca na nova. Limite honesto: é um celular só " +
-                    "— a voz fala uma coisa por vez e o cérebro gratuito " +
-                    "responde uma pergunta por vez."
-            )
+        if (agentsLine.text.toString() != agentsLineText) {
+            agentsLine.text = agentsLineText
         }
-
-        val facts = Prefs.facts(this)
-        val notes = Prefs.notes(this)
-        memoryText.text = buildString {
-            append("Fatos guardados: ${facts.size}\n")
-            if (facts.isNotEmpty()) append(facts.takeLast(4).joinToString("\n") { "• $it" } + "\n")
-            append("Anotações: ${notes.size}")
-            if (notes.isNotEmpty()) append("\n" + notes.takeLast(4).joinToString("\n") { "• $it" })
-        }
-
-        val lastCheck = Prefs.updateLastCheck(this)
-        val lastCheckText = if (lastCheck == 0L) "nunca"
-        else java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "BR"))
-            .format(java.util.Date(lastCheck))
-        updateText.text = buildString {
-            append("Versão instalada: ${Updater.currentVersionName(this@MainActivity)}\n")
-            append("Estado: ${JarvisState.updateStatus}\n")
-            append("Última verificação: $lastCheckText")
-            if (JarvisState.updateAvailable.isNotBlank()) {
-                append("\nVersão nova: ${JarvisState.updateAvailable}")
-            }
-        }
-        val progress = JarvisState.updateProgress
-        updateProgressBar.visibility =
-            if (progress in 0..100 && Updater.downloading) View.VISIBLE else View.GONE
-        if (progress in 0..100) updateProgressBar.progress = progress
-        val sentinel = !Prefs.buttonOnly(this)
-        sentinelButton.alpha = if (sentinel) 1f else 0.45f
-        buttonOnlyButton.alpha = if (sentinel) 0.45f else 1f
-
-        bluetoothText.text = "Estado: " + BluetoothHelper.statusText(this)
-        val devices = BluetoothHelper.pairedDevices(this)
-        val signature = devices.joinToString("|") { it.address + it.connected }
-        if (bluetoothDevicesBox.tag != signature) {
-            bluetoothDevicesBox.tag = signature
-            bluetoothDevicesBox.removeAllViews()
-            if (devices.isEmpty()) {
-                bluetoothDevicesBox.addView(valueText(13f).apply {
-                    text = if (BluetoothHelper.hasPermission(this@MainActivity))
-                        "nenhum aparelho pareado" else "toque em Abrir Bluetooth para permitir"
-                    setTextColor(Color.parseColor("#8fc3de"))
-                })
-            }
-            devices.forEach { device ->
-                bluetoothDevicesBox.addView(Button(this).apply {
-                    text = (if (device.connected) "● " else "○ ") + device.name +
-                        if (device.connected) " — conectado" else ""
-                    textSize = 14f
-                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                    setTextColor(Color.parseColor("#e8f8ff"))
-                    background = buttonBackground()
-                    stateListAnimator = null
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
-                    ).apply { topMargin = dp(7) }
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        BluetoothHelper.openSettings(this@MainActivity)
-                    }
-                })
-            }
-        }
-
-        val giQueue = GiBridge.queue(this)
-        giText.text = buildString {
-            append("Estado: ${JarvisState.giStatus}\n")
-            append(
-                "Fila: ${giQueue.count { it.status == "pendente" }} pendente(s), " +
-                    "${giQueue.count { it.status == "enviado" }} aguardando, " +
-                    "${giQueue.count { it.status == "respondido" }} respondido(s)"
-            )
-            giQueue.takeLast(5).forEach { req ->
-                append("\n• [${req.status}] ${req.text}")
-                if (req.reply.isNotBlank()) append("\n  Gi: ${req.reply}")
-            }
-        }
-
-        val openTasks = GiFunctions.openTasks(this)
-        tasksText.text = if (openTasks.isEmpty()) {
-            "nenhuma tarefa aberta"
-        } else {
-            openTasks.take(8).joinToString("\n") {
-                "• ${it.text}${GiFunctions.dueText(it)}"
-            }
-        }
-        val (pixMonth, tenMonth, aportesMonth) = GiFunctions.monthTotals(this)
-        val moneyHistory = GiFunctions.money(this).takeLast(5).reversed()
-        investText.text = buildString {
-            append("Esse mês: Pix ${GiFunctions.moneyText(pixMonth)} · ")
-            append("10% pra LIG ${GiFunctions.moneyText(tenMonth)} · ")
-            append("aportes ${GiFunctions.moneyText(aportesMonth)}")
-            if (moneyHistory.isEmpty()) {
-                append("\nsem registros ainda")
-            } else {
-                val fmt = java.text.SimpleDateFormat(
-                    "dd/MM", java.util.Locale("pt", "BR")
-                )
-                moneyHistory.forEach { e ->
-                    append(
-                        "\n• ${fmt.format(java.util.Date(e.at))} " +
-                            (if (e.kind == "pix") "Pix " else "Aporte ") +
-                            GiFunctions.moneyText(e.amount) +
-                            if (e.kind == "pix")
-                                " (10%: ${GiFunctions.moneyText(e.tenPercent)})"
-                            else ""
-                    )
-                }
-            }
-        }
-
-        val entries = synchronized(JarvisState.log) { JarvisState.log.toList() }
-        logText.text = if (entries.isEmpty()) "sem interações ainda" else entries.joinToString("\n")
+        // v19: nada além disso é atualizado — os painéis antigos não
+        // aparecem e não gastam processamento da tela principal.
     }
 
     /**
@@ -1989,106 +1718,6 @@ class MainActivity : Activity() {
         }
     }
 
-
-    /** v11: prévia da voz da nuvem ao tocar nela no seletor. */
-    private fun previewCloudVoice(id: String) {
-        Toast.makeText(this, "Buscando a prévia…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val file = try {
-                CloudVoice.fetch(this, id, CloudVoice.PREVIEW_TEXT)
-            } catch (_: Exception) { null }
-            if (file != null) {
-                try { CloudVoice.playBlocking(file) } catch (_: Exception) { }
-            } else {
-                main.post {
-                    Toast.makeText(
-                        this,
-                        "Sem internet para a prévia agora.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-        }.start()
-    }
-
-    /** v11: salva a voz escolhida; vale para toda fala, sempre. */
-    private fun useVoice(id: String) {
-        Prefs.setSelectedVoice(this, id)
-        JarvisState.voiceName = CloudVoice.labelFor(id)
-        Toast.makeText(
-            this, "Voz salva: ${CloudVoice.labelFor(id)}", Toast.LENGTH_SHORT
-        ).show()
-        sendCommand("status")
-    }
-
-    /** v11: lista as vozes pt do aparelho no seletor, com prévia. */
-    private fun loadDeviceVoices() {
-        previewTts = TextToSpeech(this) { status ->
-            if (status != TextToSpeech.SUCCESS) return@TextToSpeech
-            main.post {
-                try {
-                    previewTts?.language = Locale("pt", "BR")
-                    val voices = previewTts?.voices
-                        ?.filter { it.locale?.language == "pt" }
-                        ?.sortedBy { it.name }
-                        .orEmpty()
-                    if (voices.isEmpty()) {
-                        deviceVoiceBox.addView(valueText(13f).apply {
-                            text = "Nenhuma voz em português neste aparelho."
-                        })
-                    }
-                    for (voice in voices.take(12)) {
-                        val row = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                        }
-                        row.addView(quickButton(voice.name, "").apply {
-                            setOnClickListener {
-                                it.performHapticFeedback(
-                                    HapticFeedbackConstants.VIRTUAL_KEY
-                                )
-                                try {
-                                    previewTts?.voice = voice
-                                    previewTts?.speak(
-                                        CloudVoice.PREVIEW_TEXT,
-                                        TextToSpeech.QUEUE_FLUSH, null, "preview"
-                                    )
-                                } catch (_: Exception) { }
-                            }
-                        })
-                        row.addView(quickButton("USAR ESTA VOZ", "").apply {
-                            setOnClickListener {
-                                it.performHapticFeedback(
-                                    HapticFeedbackConstants.VIRTUAL_KEY
-                                )
-                                useVoice("device:" + voice.name)
-                            }
-                        })
-                        deviceVoiceBox.addView(row)
-                    }
-                } catch (_: Exception) { }
-            }
-        }
-    }
-
-    /**
-     * Abre a tela de voz (TTS) do Android para baixar a voz pt-BR de alta
-     * qualidade — é ela que tira o timbre robótico quando o aparelho só
-     * tem voz compacta. Tenta a tela de TTS, depois a de instalar dados
-     * de voz, e por fim as configurações gerais.
-     */
-    private fun openTtsSettings() {
-        val attempts = listOf(
-            Intent("com.android.settings.TTS_SETTINGS"),
-            Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA),
-            Intent(Settings.ACTION_SETTINGS)
-        )
-        for (intent in attempts) {
-            try {
-                startActivity(intent)
-                return
-            } catch (_: Exception) { /* tenta a próxima */ }
-        }
-    }
 
     /** Abre a tela do sistema para tirar o app da economia de bateria. */
     private fun openBatterySettings() {

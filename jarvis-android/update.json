@@ -1,7 +1,7 @@
 {
-  "versionCode": 18,
-  "versionName": "18.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1157253880353184/l0im5boe5p2gttprzyv0ll4l/jarvis-v18.apk",
-  "sha256": "664d5e3afb2f0f55e26d9504298336e4c293baf6db5917c5be30524a12356a70",
-  "notes": "v18: atualizacao sozinha de verdade (confere a cada 6h, baixa sozinho com SHA conferido, so pede o toque de instalar), so minha voz (sensibilidade calibrada chamando JARVIS 3 vezes, sem prometer biometria), Artefam forte (orcamento por medidas faladas com preco por m2 salvo, clientes guardados, texto pronto para WhatsApp que ele confirma), resumo da manha falado em ~30s com horario opcional, bateria inteligente (escuta leve com tela apagada ha muito tempo, sem perder a wake word). Instale jarvis-v18.apk por cima, mesma chave. Link valido ate 22/12/2026 11:59 America/Sao_Paulo; renovar a cada versao."
+  "versionCode": 19,
+  "versionName": "19.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/1848772262935455/ppz7g5vr5yk1y0vm986ortvz/jarvis-v19.apk",
+  "sha256": "e573d114f1819289bcdb0a4df0ed7ff3f1ba16f8c7f36ea5be7e0794385893cc",
+  "notes": "v19: painel limpo e fluido sem Mais opcoes (so nucleo, estado, agentes e botoes Plantao/Falar/Resumo; botao unico so quando um toque e necessario: autorizar notificacoes, instalar atualizacao, enviar pedido pra Gi), seletor/comando de trocar voz removidos (voz atual fixa, sem mexer), processamento melhor (cerebro tenta primeiro o modelo que respondeu e pula quem falhou), comandos falado curto. Instale jarvis-v19.apk por cima, mesma chave. Link valido ate 22/12/2026 12:11 America/Sao_Paulo; renovar a cada versao."
 }

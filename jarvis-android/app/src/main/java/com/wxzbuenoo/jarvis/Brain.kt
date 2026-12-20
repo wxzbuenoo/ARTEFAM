@@ -58,6 +58,11 @@ object Brain {
 
     @Volatile var lastModel: String = ""
 
+    // v19: processamento melhor — tenta primeiro o modelo que
+    // respondeu por último e pula por 60s quem acabou de falhar,
+    // em vez de bater no modelo quebrado a cada pergunta.
+    private val failedAt = mutableMapOf<String, Long>()
+
     /**
      * Chamada bloqueante: chamar fora da thread principal.
      * longAnswer=true só quando ele pede explicação/resumo.
@@ -68,15 +73,22 @@ object Brain {
         context: String = "",
         longAnswer: Boolean = false
     ): String? {
-        for (model in MODELS) {
+        val now = System.currentTimeMillis()
+        val ordered = MODELS.sortedByDescending { it.id == lastModel }
+            .filter { now - (failedAt[it.id] ?: 0L) > 60_000L }
+            .ifEmpty { MODELS }
+        for (model in ordered) {
             val answer = tryModel(model, question, facts, context)
+            if (answer.isNullOrBlank()) {
+                failedAt[model.id] = System.currentTimeMillis()
+            }
             if (!answer.isNullOrBlank()) {
                 val spoken = shorten(answer, longAnswer)
                 if (spoken.isBlank()) continue
                 lastModel = model.id
                 history.add("user" to question)
                 history.add("assistant" to spoken)
-                while (history.size > 8) history.removeAt(0)
+                while (history.size > 6) history.removeAt(0)
                 return spoken
             }
         }
@@ -121,7 +133,7 @@ object Brain {
                 .put("messages", messages)
                 // v16: teto maior para o raciocínio não comer a resposta;
                 // quem limita o tamanho falado é o shorten() acima.
-                .put("max_tokens", 500)
+                .put("max_tokens", 320)
             model.extra?.let { extra ->
                 val keys = extra.keys()
                 while (keys.hasNext()) {

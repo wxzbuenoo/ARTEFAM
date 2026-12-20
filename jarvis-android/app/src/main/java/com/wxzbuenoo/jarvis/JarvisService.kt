@@ -1865,18 +1865,6 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     } + ", senhor."
                 )
             }
-            command.contains("mudar a voz") || command.contains("trocar a voz") ||
-                command.contains("muda a voz") || command.contains("outra voz") -> {
-                // v11: abre o app no painel, onde fica o seletor de vozes.
-                try {
-                    startActivity(
-                        Intent(this, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            .putExtra("abrir_voz", true)
-                    )
-                } catch (_: Exception) { }
-speak("Seletor aberto, senhor.")
-            }
             command.contains("voz jarvis") || command.contains("voz do filme") ||
                 command.contains("voz do homem de ferro") ||
                 command.contains("voz natural") ||
@@ -2005,7 +1993,7 @@ speak("Seletor aberto, senhor.")
                 )
             }
             command.contains("comandos") || command == "ajuda" ->
-                speak("Comandos: liga a lanterna, ativa o não perturbe, abre o YouTube, volume, brilho, onde eu estou, ler notificações, briefing, resumo do dia, tarefas, nova tarefa, conclui tarefa, registra Pix, meu investimento, prática de pontuação, pesquisa, pede pra Gi, envia pra Gi, resposta da Gi, verificar atualização, resumo da manhã, orçamento Artefam com medidas, calibrar minha voz, bateria inteligente, timer, lembrete, clima, bateria, horas, lembra que, anota que, armadura, econômico e perguntas livres, senhor.")
+                speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. E também: verifica vírus, quantos agentes, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.")
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -2133,7 +2121,7 @@ speak("Seletor aberto, senhor.")
                             speak(
                                 "Versão ${result.info.versionName} disponível, senhor." +
                                     if (result.info.apkUrl.isBlank())
-                                        " Peça o link à Gi ou cole no painel."
+                                        " Peça o link à Gi."
                                     else " Diga baixar atualização."
                             )
                         }
@@ -2157,7 +2145,7 @@ speak("Seletor aberto, senhor.")
                     ) {
                         startUpdateDownload()
                     } else {
-                        speak("Sem link de download ainda, senhor. Peça à Gi ou cole no painel.")
+                        speak("Sem link de download ainda, senhor. Peça à Gi.")
                     }
                 }
             }

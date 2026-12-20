@@ -586,6 +586,44 @@ Teste: instale por cima e fale "JARVIS, resumo da manhã". Depois
 "JARVIS, calibrar minha voz" e chame 3 vezes.
 
 
+## v19 — painel limpo e fluido, sem Mais opções, voz quieta
+
+Lucas pediu em 20/12/2026: tirar o "Mais opções" e toda a
+informação que aparecia, manter só os comandos/funções por voz,
+opções mais suaves, processamento melhor, painel bem fluido sem
+travamento — e a voz deixa quieto, sem seletor de escolher voz.
+
+- **Sem "Mais opções"**: a tela é só núcleo bonito, estado em frase
+  simples, os 6 agentes e os botões **Plantão / Falar / Resumo**.
+  Nada de listas longas de informação.
+- **Toque só quando necessário**: um único botão simples aparece
+  apenas quando precisa do toque dele — autorizar notificações,
+  instalar atualização ou enviar pedido pra Gi (além de permitir
+  microfone, quando falta). Fora isso, some.
+- **Tudo continua por voz**: escuta, cérebro, 6 agentes, IA própria,
+  notificação na hora, proativo, segurança, Artefam forte, resumo
+  da manhã, bateria inteligente, atualização sozinha e execução
+  silenciosa. "JARVIS, comandos" lista falado, curto e agrupado, o
+  que ele sabe fazer.
+- **Voz quieta**: seletor de vozes do painel e comando de trocar
+  voz removidos. A voz atual fica fixa, exatamente como na v18.
+- **Painel fluido**: a tela não atualiza mais os painéis antigos
+  (que nem aparecem), não força redesenho do núcleo, só troca texto
+  quando muda e abre mais rápido (splash curta). Toque instantâneo.
+- **Processamento melhor**: o cérebro tenta primeiro o modelo que
+  respondeu por último e pula por 60s quem acabou de falhar, com
+  menos tokens e histórico menor — resposta mais rápida e sem
+  bater no modelo quebrado a cada pergunta.
+
+Entrega: **`jarvis-v19.apk`** (versionCode 19, mesma chave debug,
+instala por cima da v18). Link válido até 22/12/2026 às 12:11
+America/Sao_Paulo; renovar a cada versão:
+https://muse.ai/files/1400109153196110/1848772262935455/ppz7g5vr5yk1y0vm986ortvz/jarvis-v19.apk
+
+Teste: instale por cima, abra o app (tela limpa, sem Mais opções)
+e fale "JARVIS, comandos".
+
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)
