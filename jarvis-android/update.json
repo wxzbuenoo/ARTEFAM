@@ -1,7 +1,7 @@
 {
-  "versionCode": 16,
-  "versionName": "16.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1709162313936529/1phhx6qcfxkx05cilfaffhgv/jarvis-v16.apk",
-  "sha256": "bf736acdfc0207eac01c4d633f3e3b9ebcc23820ab5c9d854b23dd6fcb00794d",
-  "notes": "v16: fim do 'cerebro ocupado' (modelos de raciocinio gastavam os tokens pensando; agora raciocinio desligado, testado, troca automatica, falha vira frase curta uma vez so), respostas de no maximo 1 frase curta, voz natural em corrida Edge x Google + frases comuns embutidas no APK. Instale jarvis-v16.apk por cima, mesma chave. Link valido ate 22/12/2026 10:34 America/Sao_Paulo; renovar a cada versao."
+  "versionCode": 17,
+  "versionName": "17.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/2243174533292920/ddh9ypu61weoup5o37hzoj8w/jarvis-v17.apk",
+  "sha256": "ea254ad61e6cb5d17f8415bf3d821b6c4770099ccdb9b193104c444668439597",
+  "notes": "v17: painel bonito estilo filme (nucleo arc reactor animado, fundo elegante, botoes grandes arredondados, 6 agentes com icones/cores, transicoes suaves, tela principal so nucleo+estado+4 botoes), microfone no maximo (watchdog 1s, sessao morta detectada em 4s, sessoes longas sem cortar nem apitar, wake word mais tolerante, recuperacao rapida), aviso instantaneo de notificacao com autorizacao (curto, sem ler conteudo, sem responder sozinho, respeita nao perturbe, ignora spam/silenciosas). Instale jarvis-v17.apk por cima, mesma chave. Link valido ate 22/12/2026 10:39 America/Sao_Paulo; renovar a cada versao."
 }

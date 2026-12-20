@@ -168,6 +168,13 @@ object Prefs {
      * nunca mexe em conta. Agenda do celular só com autorização dele
      * (não lida nesta versão).
      */
+    /** v17: avisar notificação na hora (só funciona com o acesso a
+     *  notificações autorizado pelo Lucas nas configurações). */
+    fun notifyInstant(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("notify_instant", true)
+    fun setNotifyInstant(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("notify_instant", value).apply()
+
     fun proactive(ctx: Context): Boolean = prefs(ctx).getBoolean("proactive", true)
     fun setProactive(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("proactive", value).apply()

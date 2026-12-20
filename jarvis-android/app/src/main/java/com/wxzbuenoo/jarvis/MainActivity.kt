@@ -137,16 +137,31 @@ class MainActivity : Activity() {
         GradientDrawable.Orientation.TOP_BOTTOM,
         intArrayOf(panelColor(), bgColor())
     ).apply {
-        cornerRadius = dp(18).toFloat()
+        cornerRadius = dp(24).toFloat()
         setStroke(2, panelStroke())
+    }
+
+    /** v17: cores dos 6 agentes (ícone/ponto de cada um). */
+    private fun agentColor(index: Int): Int = Color.parseColor(
+        arrayOf("#2fc7ff", "#7ee787", "#ffd166", "#ff9f6e", "#c792ff", "#ff7eb6")[index % 6]
+    )
+    private fun agentIcon(index: Int): String =
+        arrayOf("◉", "▣", "✓", "▤", "⬢", "✦")[index % 6]
+
+    /** v17: toque com vida — botão encolhe de leve e volta. */
+    private fun pressFx(view: View) {
+        view.animate().scaleX(0.965f).scaleY(0.965f).setDuration(70)
+            .withEndAction {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+            }.start()
     }
 
     private fun label(text: String): TextView = TextView(this).apply {
         this.text = text
-        textSize = 11f
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textSize = 11.5f
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         setTextColor(accent())
-        letterSpacing = 0.18f
+        letterSpacing = 0.22f
     }.also { labels.add(it) }
 
     private fun valueText(size: Float = 15f): TextView = TextView(this).apply {
@@ -160,20 +175,22 @@ class MainActivity : Activity() {
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = panelBackground()
-            elevation = dp(6).toFloat()
-            setPadding(dp(17), dp(14), dp(17), dp(14))
+            elevation = dp(10).toFloat()
+            setPadding(dp(19), dp(16), dp(19), dp(16))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
+            ).apply { topMargin = dp(14) }
             addView(label(title))
             addView(content)
         }.also { panels.add(it) }
 
     private fun buttonBackground(): RippleDrawable {
-        val base = GradientDrawable().apply {
-            cornerRadius = dp(13).toFloat()
-            setColor(panelColor())
+        val base = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(panelColor(), bgColor())
+        ).apply {
+            cornerRadius = dp(20).toFloat()
             setStroke(2, accent())
         }
         return RippleDrawable(ColorStateList.valueOf(accent()), base, null)
@@ -182,7 +199,8 @@ class MainActivity : Activity() {
     private fun quickButton(text: String, command: String): Button = Button(this).apply {
         this.text = text
         textSize = 13.5f
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        letterSpacing = 0.06f
         setTextColor(accentSoft())
         background = buttonBackground()
         stateListAnimator = null
@@ -204,11 +222,13 @@ class MainActivity : Activity() {
             setTextColor(accentSoft())
             background = buttonBackground()
             stateListAnimator = null
-            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply {
-                marginStart = dp(4); marginEnd = dp(4); topMargin = dp(10)
+            elevation = dp(8).toFloat()
+            layoutParams = LinearLayout.LayoutParams(0, dp(66), 1f).apply {
+                marginStart = dp(5); marginEnd = dp(5); topMargin = dp(11)
             }
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                pressFx(it)
                 onClick()
             }
         }.also { quickButtons.add(it) }
@@ -235,11 +255,11 @@ class MainActivity : Activity() {
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(30), dp(20), dp(34))
+            setPadding(dp(22), dp(34), dp(22), dp(36))
         }
 
         core = CoreView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(176), dp(176))
+            layoutParams = LinearLayout.LayoutParams(dp(216), dp(216))
             contentDescription = "Núcleo do JARVIS — toque para falar"
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -250,22 +270,31 @@ class MainActivity : Activity() {
 
         titleText = TextView(this).apply {
             text = "J.A.R.V.I.S."
-            textSize = 27f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 31f
+            typeface = Typeface.create("sans-serif-light", Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#e8f8ff"))
-            letterSpacing = 0.12f
-            setPadding(0, dp(14), 0, 0)
+            setTextColor(Color.parseColor("#f2fbff"))
+            letterSpacing = 0.30f
+            setPadding(dp(10), dp(16), 0, 0)
         }
         rootLayout.addView(titleText)
 
         modeText = TextView(this).apply {
-            textSize = 13.5f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 14.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
-            setTextColor(accent())
-            letterSpacing = 0.16f
-            setPadding(dp(8), dp(5), dp(8), dp(4))
+            setTextColor(accentSoft())
+            letterSpacing = 0.04f
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.argb(38, 47, 199, 255))
+                setStroke(1, Color.argb(90, 47, 199, 255))
+            }
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
         }
         rootLayout.addView(modeText)
 
@@ -359,10 +388,12 @@ class MainActivity : Activity() {
             setTextColor(Color.parseColor("#02131f"))
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(60)
-            ).apply { topMargin = dp(20) }
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(64)
+            ).apply { topMargin = dp(24) }
+            elevation = dp(12).toFloat()
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                pressFx(it)
                 onToggleClicked()
             }
         }
@@ -373,18 +404,57 @@ class MainActivity : Activity() {
         val essentialRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        essentialRow1.addView(bigButton("FALAR") { talkNow() })
-        essentialRow1.addView(bigButton("RESUMO") {
+        essentialRow1.addView(bigButton("◉  FALAR") { talkNow() })
+        essentialRow1.addView(bigButton("☀  RESUMO") {
             sendCommand("resumo do dia")
         })
         rootLayout.addView(essentialRow1)
         // v15: Tarefas/Pedir pra Gi/Lanterna/Não perturbe foram
         // para dentro de Mais (atalhos) — frente só com 4 botões.
+        // v17: os 6 agentes como selos coloridos, sem poluir.
+        val agentsTitle = TextView(this).apply {
+            text = "6 AGENTES ATIVOS"
+            textSize = 10.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#6fa8c4"))
+            letterSpacing = 0.24f
+            setPadding(dp(8), dp(20), 0, dp(8))
+        }
+        rootLayout.addView(agentsTitle)
+        for (rowStart in listOf(0, 3)) {
+            val chipRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            for (i in rowStart until rowStart + 3) {
+                val agent = JarvisState.namedAgents[i]
+                chipRow.addView(TextView(this).apply {
+                    text = agentIcon(i) + "  " + agent.name.removePrefix("Agente ")
+                    textSize = 12.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    gravity = Gravity.CENTER
+                    setTextColor(agentColor(i))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(999).toFloat()
+                        val c = agentColor(i)
+                        setColor(Color.argb(30, Color.red(c), Color.green(c), Color.blue(c)))
+                        setStroke(1, Color.argb(110, Color.red(c), Color.green(c), Color.blue(c)))
+                    }
+                    setPadding(dp(13), dp(7), dp(13), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(4); marginEnd = dp(4); topMargin = dp(7) }
+                })
+            }
+            rootLayout.addView(chipRow)
+        }
         agentsLine = TextView(this).apply {
             textSize = 12.5f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#9fe8ff"))
-            setPadding(dp(8), dp(12), dp(8), 0)
+            setPadding(dp(8), dp(10), dp(8), 0)
         }
         rootLayout.addView(agentsLine)
         rootLayout.addView(TextView(this).apply {
@@ -409,8 +479,19 @@ class MainActivity : Activity() {
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 moreExpanded = !moreExpanded
-                moreBox.visibility = if (moreExpanded) View.VISIBLE else View.GONE
                 text = if (moreExpanded) "MAIS  ▴" else "MAIS  ▾"
+                if (moreExpanded) {
+                    moreBox.alpha = 0f
+                    moreBox.translationY = dp(18).toFloat()
+                    moreBox.visibility = View.VISIBLE
+                    moreBox.animate().alpha(1f).translationY(0f)
+                        .setDuration(320)
+                        .setInterpolator(DecelerateInterpolator()).start()
+                } else {
+                    moreBox.animate().alpha(0f).translationY(dp(12).toFloat())
+                        .setDuration(180)
+                        .withEndAction { moreBox.visibility = View.GONE }.start()
+                }
             }
         }.also { quickButtons.add(it) }
         rootLayout.addView(moreToggleButton)
@@ -440,9 +521,9 @@ class MainActivity : Activity() {
         moreBox.addView(panel("ATALHOS", shortcutBox))
 
         val namedAgentsText = valueText(14f).apply {
-            text = JarvisState.namedAgents.joinToString("\n") {
-                "● ${it.name} — ativo · ${it.role}"
-            } + "\n\nTodos ativos, trabalhando em paralelo. " +
+            text = JarvisState.namedAgents.mapIndexed { i, a ->
+                agentIcon(i) + " ${a.name} — ativo · ${a.role}"
+            }.joinToString("\n") + "\n\nTodos ativos, trabalhando em paralelo. " +
                 "Pergunte \"quantos agentes\" para ouvir a lista. " +
                 "O JARVIS é a IA própria do Lucas: cérebro, memória e " +
                 "agentes dele, funcionando sozinho no celular. A ponte " +
@@ -1077,6 +1158,37 @@ class MainActivity : Activity() {
             }
         }
         modesBox.addView(proactiveSwitch)
+        // v17: aviso instantâneo de notificação (só com autorização).
+        val notifySwitch = toggleRow(
+            "Avisar notificação na hora", Prefs.notifyInstant(this)
+        ) { value -> Prefs.setNotifyInstant(this, value) }
+        modesBox.addView(notifySwitch)
+        val notifyStatus = valueText(12.5f).apply {
+            text = if (PhoneControl.notificationAccessGranted(this@MainActivity))
+                "Acesso a notificações autorizado. Quando chegar, ele " +
+                    "avisa falado na hora, curto, sem ler o conteúdo e " +
+                    "sem responder sozinho. Respeita o não perturbe e " +
+                    "ignora spam/silenciosas."
+            else
+                "Para ele avisar na hora, autorize o acesso a " +
+                    "notificações do JARVIS na tela do Android. Sem " +
+                    "isso ele não vê notificação nenhuma."
+            setTextColor(Color.parseColor("#8fc3de"))
+        }
+        modesBox.addView(notifyStatus)
+        if (!PhoneControl.notificationAccessGranted(this)) {
+            val authRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            authRow.addView(quickButton("AUTORIZAR NOTIFICAÇÕES", "").apply {
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    pressFx(it)
+                    PhoneControl.openNotificationAccess(this@MainActivity)
+                }
+            })
+            modesBox.addView(authRow)
+        }
         modesBox.addView(valueText(12f).apply {
             text = "Proativo: a partir das tarefas/compromissos que você " +
                 "anotou no app, ele agenda lembrete 30 min antes sozinho, " +
@@ -1137,7 +1249,7 @@ class MainActivity : Activity() {
         val splash = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#020812"))
             addView(TextView(this@MainActivity).apply {
-                text = "J.A.R.V.I.S.\n\ninicializando sistemas…"
+                text = "◉\n\nJ.A.R.V.I.S.\n\ninicializando sistemas…"
                 textSize = 22f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 gravity = Gravity.CENTER
@@ -1156,6 +1268,10 @@ class MainActivity : Activity() {
             addView(splash)
         }
         setContentView(frame)
+        rootLayout.alpha = 0f
+        rootLayout.translationY = dp(22).toFloat()
+        rootLayout.animate().alpha(1f).translationY(0f).setDuration(650)
+            .setStartDelay(650).setInterpolator(DecelerateInterpolator()).start()
         ObjectAnimator.ofFloat(splash, View.ALPHA, 1f, 0f).apply {
             duration = 650
             startDelay = 750
@@ -1239,13 +1355,17 @@ class MainActivity : Activity() {
     }
 
     private fun refreshToggleBackground() {
-        val base = GradientDrawable().apply {
-            cornerRadius = dp(30).toFloat()
-            setColor(accent())
-        }
+        val base = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(accentDeep(), accent(), accentSoft())
+        ).apply { cornerRadius = dp(999).toFloat() }
         toggleButton.background =
             RippleDrawable(ColorStateList.valueOf(Color.WHITE), base, null)
     }
+
+    private fun accentDeep(): Int =
+        if (Prefs.armor(this)) Color.parseColor("#ff7a2f")
+        else Color.parseColor("#0b7fc4")
 
     private fun applyTheme() {
         hudBackground.armor = Prefs.armor(this)
@@ -1353,14 +1473,13 @@ class MainActivity : Activity() {
 
         val agents = JarvisState.agentsSnapshot()
         val runningAgents = agents.filter { it.status == "rodando" }
-        agentsLine.text = "6 agentes ativos: " + JarvisState.namedAgentsLine() +
-            if (runningAgents.isEmpty()) ""
-            else "\nTrabalhando agora: " +
+        agentsLine.text = if (runningAgents.isEmpty()) ""
+            else "Trabalhando agora: " +
                 runningAgents.joinToString(" · ") { it.name }
         agentsText.text = buildString {
-            append(JarvisState.namedAgents.joinToString("\n") {
-                "● ${it.name} — ativo"
-            } + "\n\n")
+            append(JarvisState.namedAgents.mapIndexed { i, a ->
+                agentIcon(i) + " ${a.name} — ativo"
+            }.joinToString("\n") + "\n\n")
             if (agents.isEmpty()) append("nenhuma tarefa rodando agora\n")
             agents.take(8).forEach { a ->
                 append(

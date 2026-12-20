@@ -115,19 +115,21 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // música e não pode ser confundida com outro aplicativo.
         private const val OWN_AUDIO_GRACE_MS = 2_000L
         // v13: watchdog e tetos anti-travamento.
-        private const val WATCHDOG_MS = 2_000L
+        private const val WATCHDOG_MS = 1_000L
         // Pausa por outro app nunca passa disso sem uma nova tentativa:
         // retoma a escuta e, se o vídeo ainda estiver tocando de verdade,
         // a verificação pausa de novo em menos de 1s.
         private const val MEDIA_PAUSE_CAP_MS = 15 * 60_000L
         // Ouvindo sem nenhum sinal do reconhecedor por tanto tempo =
         // sessão morta: recria o reconhecedor e religa.
-        private const val LISTEN_SILENCE_CAP_MS = 12_000L
+        private const val LISTEN_SILENCE_CAP_MS = 9_000L
         // v14: sessão que não deu sinal de vida (ready/RMS/parcial)
         // nesse tempo nasceu morta: mata e religa, sem esperar 75s.
-        private const val SESSION_READY_CAP_MS = 6_000L
+        private const val SESSION_READY_CAP_MS = 4_000L
         // Sessões mortas seguidas no mesmo motor -> troca o motor.
         private const val DEAD_SESSION_LIMIT = 2
+        // v17: janela acordada generosa (fala devagar sem cortar).
+        private const val AWAKE_HARD_EXTRA_MS = 90_000L
         private const val THINKING_CAP_MS = 90_000L
         // Falhas sérias seguidas no mesmo reconhecedor -> troca o motor.
         private const val ENGINE_FAIL_LIMIT = 3
@@ -433,7 +435,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                             AudioManager.ADJUST_UNMUTE, 0
                         )
                     } catch (_: Exception) {}
-                }, 800)
+                }, 1100)
             }
         } catch (_: Exception) {}
     }
@@ -945,7 +947,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.micStatus = "reconhecedor indisponível"
             JarvisState.lastError = "Reconhecedor de voz indisponível neste aparelho agora."
             updateListenStatus()
-            restartListening(5_000)
+            restartListening(2_500)
             return
         }
         if (recognizer == null) {
@@ -956,7 +958,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 8)
             // v14: offline só no motor on-device. Forçar offline no
             // motor padrão sem pacote pt-BR baixado fazia a sessão
             // nascer muda ("ouvindo" com nível parado).
@@ -965,12 +967,14 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             // tentativas (wake word não fica preso numa sessão morta);
             // acordado, janela generosa para terminar o comando.
             val awakeNow = System.currentTimeMillis() <= awakeUntil
+            // v17: sessões bem mais longas — falar devagar, com pausa
+            // no meio, não corta; e reiniciar menos = apitar menos.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 9000L else 4500L)
+                if (awakeNow) 12000L else 7000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 7000L else 3500L)
+                if (awakeNow) 10000L else 5500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                if (awakeNow) 15000L else 7000L)
+                if (awakeNow) 25000L else 12000L)
         }
         beepGuard()
         try {
@@ -986,7 +990,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             listening = false
             JarvisState.lastError = "Não consegui ligar o microfone agora; tentando de novo."
             updateListenStatus()
-            restartListening(1_500)
+            restartListening(700)
         }
     }
 
@@ -1162,7 +1166,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             foregroundAgentId = 0
         }
         awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
-        awakeHardCap = awakeUntil + 60_000L
+        awakeHardCap = awakeUntil + AWAKE_HARD_EXTRA_MS
         JarvisState.addLog("Interrompido pelo chamado: focando no novo comando")
         updateMode()
         if (openListen && running && !mediaPaused) {
@@ -1205,7 +1209,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         mediaQuietSince = 0L
         JarvisState.mediaPlaying = false
         awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
-        awakeHardCap = awakeUntil + 60_000L
+        awakeHardCap = awakeUntil + AWAKE_HARD_EXTRA_MS
         consecutiveErrors = 0
         engineFailures = 0
         watchdogAttempts = 0
@@ -1236,8 +1240,50 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
      * sem apito (anti-apito reaplicado no startListening). Também
      * destrava fala/pensamento/pausa presos e sessão de escuta morta.
      */
+    private var lastInstantSpokenAt = 0L
+
+    /**
+     * v17: aviso instantâneo de notificação. Fala curto na hora,
+     * sem interromper conversa/fala em andamento (espera terminar),
+     * respeitando o não perturbe e o interruptor do painel.
+     * Nunca lê o conteúdo no aviso e nunca responde sozinho.
+     */
+    private fun drainInstantNotifications() {
+        if (!Prefs.notifyInstant(this)) {
+            JarvisState.drainInstant()
+            return
+        }
+        if (speaking || thinking || mediaPaused) return
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE)
+            as NotificationManager
+        if (nm.currentInterruptionFilter !=
+            NotificationManager.INTERRUPTION_FILTER_ALL
+        ) {
+            // Não perturbe ligado: guarda silêncio (fica em
+            // "ler notificações"), sem falar nada.
+            JarvisState.drainInstant()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastInstantSpokenAt < 8_000L) return
+        val items = JarvisState.drainInstant()
+        if (items.isEmpty()) return
+        lastInstantSpokenAt = now
+        val (app, title) = items.first()
+        val extra = if (items.size > 1) " E mais ${items.size - 1}." else ""
+        val who = title.trim().takeIf {
+            it.isNotBlank() && !it.equals(app, ignoreCase = true) &&
+                it.length <= 40
+        }
+        speak(
+            if (who != null) "Mensagem de $who no $app, senhor.$extra"
+            else "Chegou notificação no $app, senhor.$extra"
+        )
+    }
+
     private fun watchdogTick() {
         if (!running) return
+        drainInstantNotifications()
         val now = System.currentTimeMillis()
         // Permissão voltou? Retoma sozinho. Sumiu? Avisa, sem morrer.
         if (!hasMicPermission()) {
@@ -1377,7 +1423,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
         // rmsdB costuma vir entre -2 (silêncio) e ~10 (fala forte).
         val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-        smoothedLevel = smoothedLevel * 0.55f + level * 0.45f
+        smoothedLevel = if (level > smoothedLevel) smoothedLevel * 0.35f + level * 0.65f else smoothedLevel * 0.75f + level * 0.25f
         JarvisState.micLevel = smoothedLevel
         JarvisState.micLevelAt = System.currentTimeMillis()
     }
@@ -1385,6 +1431,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     override fun onBufferReceived(buffer: ByteArray?) {}
 
     override fun onEndOfSpeech() {
+        lastRecognizerEventAt = System.currentTimeMillis()
         JarvisState.hearing = false
     }
 
@@ -1404,7 +1451,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             // backoff, com teto para não ficar em loop durante a fala.
             // O watchdog e o fim da fala garantem a escuta normal.
             bargeErrors++
-            if (bargeErrors < 8) restartListening(1_200)
+            if (bargeErrors < 12) restartListening(700)
             updateListenStatus()
             return
         }
@@ -1424,7 +1471,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 ((error == 12 || error == 13) && usingOnDevice)
             ) {
                 switchRecognizerEngine("falhas seguidas")
-                restartListening(800)
+                restartListening(450)
                 return
             }
         }
@@ -1443,32 +1490,37 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             }
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
                 try { recognizer?.cancel() } catch (_: Exception) {}
-                restartListening(1_500)
+                restartListening(700)
             }
             SpeechRecognizer.ERROR_AUDIO, SpeechRecognizer.ERROR_CLIENT -> {
                 JarvisState.micStatus = "reiniciando reconhecedor"
                 updateListenStatus()
                 recreateRecognizer()
-                restartListening(2_000)
+                restartListening(900)
             }
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
             SpeechRecognizer.ERROR_SERVER -> {
                 JarvisState.micStatus = "sem rede para reconhecer"
                 updateListenStatus()
-                restartListening(3_000)
+                // Sem rede: troca para o motor do aparelho se houver,
+                // em vez de insistir no motor que precisa de internet.
+                if (!usingOnDevice) switchRecognizerEngine("sem rede")
+                restartListening(1_200)
             }
             else -> { // NO_MATCH / SPEECH_TIMEOUT: silêncio normal
                 val awake = System.currentTimeMillis() <= awakeUntil
-                if (consecutiveErrors > 10) {
+                if (consecutiveErrors > 14) {
                     recreateRecognizer()
                     consecutiveErrors = 0
-                    restartListening(2_500)
+                    restartListening(1_200)
                 } else if (awake) {
-                    restartListening(800L + minOf(consecutiveErrors * 200L, 1_200L))
+                    // Acordado: volta quase na hora para não perder a
+                    // continuação do comando falado devagar.
+                    restartListening(300L + minOf(consecutiveErrors * 120L, 800L))
                 } else {
-                    // v14 sentinela: volta a ouvir quase na hora —
-                    // wake word não pode ficar segundos surdo.
-                    restartListening(300L + minOf(consecutiveErrors * 100L, 700L))
+                    // Sentinela: volta a ouvir quase na hora — wake
+                    // word não pode ficar segundos surdo (v17: 180ms).
+                    restartListening(180L + minOf(consecutiveErrors * 70L, 500L))
                 }
             }
         }
@@ -1494,7 +1546,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // assim o comando falado logo após o nome não se perde.
         if (texts.any { containsWakeWord(it) }) {
             if (now > awakeUntil) {
-                awakeHardCap = now + AWAKE_WINDOW_MS + 60_000L
+                awakeHardCap = now + AWAKE_WINDOW_MS + AWAKE_HARD_EXTRA_MS
                 JarvisState.hearing = true
             }
             awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
@@ -1555,7 +1607,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // a primeira opção do reconhecedor nem sempre é a certa.
         val heard = texts.firstOrNull { containsWakeWord(it) } ?: texts.firstOrNull()
         if (heard != null) handleHeard(heard)
-        if (running && !speaking && !thinking && !mediaPaused) restartListening(500)
+        if (running && !speaking && !thinking && !mediaPaused) restartListening(250)
     }
 
     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -1571,7 +1623,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     // Grafias que o reconhecedor costuma devolver para "JARVIS", incluindo
     // qualquer palavra começando com jarv-/charv- (jarviss, jarvys...).
-    private val wakeRegex = Regex("\\b(jarv\\w*|charv\\w*|javis\\w*|jarbi\\w*|jervis|jarves)\\b")
+    private val wakeRegex = Regex(
+        "\\b(jarv\\w*|charv\\w*|javis\\w*|jarbi\\w*|jervis|jarves|jarviz|charviz|javes|jar vis|ja vis|jar ves|char vis)\\b"
+    )
 
     private fun containsWakeWord(text: String): Boolean =
         wakeRegex.containsMatchIn(normalize(text))
@@ -1589,7 +1643,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         JarvisState.lastHeard = heard
         JarvisState.addLog("Você: $heard")
         val command = stripWakeWord(heard)
-        if (called) awakeHardCap = now + AWAKE_WINDOW_MS + 60_000L
+        if (called) awakeHardCap = now + AWAKE_WINDOW_MS + AWAKE_HARD_EXTRA_MS
         awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         updateMode()
 
@@ -1632,7 +1686,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             return
         }
         val now = System.currentTimeMillis()
-        if (now > awakeUntil) awakeHardCap = now + AWAKE_WINDOW_MS + 60_000L
+        if (now > awakeUntil) awakeHardCap = now + AWAKE_WINDOW_MS + AWAKE_HARD_EXTRA_MS
         awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         when {
             command.contains("pare de ouvir") || command.contains("pode descansar") ||
@@ -2811,6 +2865,21 @@ speak("Seletor aberto, senhor.")
                 )
             }
             // Notificações (só se ele autorizou)
+            command.contains("avisa") && command.contains("notificac") ||
+                command.contains("notificac") && command.contains("na hora") -> {
+                val on = !command.contains("desliga") &&
+                    !command.contains("para de avisar") &&
+                    !command.contains("nao avisa")
+                Prefs.setNotifyInstant(this, on)
+                speak(
+                    if (on) {
+                        if (PhoneControl.notificationAccessGranted(this))
+                            "Aviso de notificação na hora ligado, senhor."
+                        else "Ligado, senhor. Só falta autorizar o acesso " +
+                            "a notificações: diga libera as notificações."
+                    } else "Aviso de notificação desligado, senhor."
+                )
+            }
             command.contains("notificac") -> {
                 when {
                     command.contains("permit") || command.contains("autoriz") ||

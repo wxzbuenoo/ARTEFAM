@@ -502,6 +502,52 @@ coisa interessante" — resposta curta, voz natural, sem "cérebro
 ocupado".
 
 
+## v17 — painel bonito, microfone no máximo, notificação na hora
+
+Lucas em 20/12/2026: "deixa o painel bonito, apresentável, bem da
+hora", "sistema do microfone muito ruim, aprimorar o máximo" e
+"quando chegar notificação, JARVIS já avisar na hora". Sem remover
+funções, mantendo minimalista:
+
+- **Visual estilo filme**: núcleo arc reactor animado (anel
+  segmentado, triângulo central, brilho em camadas, pulso ao
+  ouvir/falar e reação ao nível real do microfone), fundo escuro
+  elegante com brilho, anéis, partículas e vinheta, tipografia
+  limpa, estado em pílula, botões grandes arredondados com
+  gradiente e toque com vida, 6 agentes como selos com ícone e cor
+  própria, transições suaves ao abrir e ao expandir o Mais.
+  Tela principal continua só núcleo + estado + 4 botões
+  (Plantão, Falar, Resumo, Mais); Mais organizado e bonito também.
+- **Microfone no máximo**: watchdog a cada 1s, sessão morta
+  detectada em 4s (nunca "ouvindo" de mentira), sessões bem mais
+  longas para falar devagar sem cortar e reiniciar menos (apitar
+  menos), wake word mais tolerante ao jeito que o reconhecedor
+  ouve em pt-BR, 8 alternativas, recuperação rápida nos erros
+  (sentinela volta em ~180ms), sem rede troca para o motor do
+  aparelho, anti-apito reforçado, janela acordada generosa e
+  plantão ligando sozinho (mantido).
+- **Notificação instantânea**: só com o acesso a notificações
+  autorizado pelo Lucas (botão AUTORIZAR NOTIFICAÇÕES no painel,
+  em Mais → Modos, se ainda não autorizou). Quando chega, avisa
+  falado na hora e curto ("Mensagem de fulano no WhatsApp,
+  senhor."), sem ler o conteúdo e sem responder sozinho.
+  Interruptor "Avisar notificação na hora" no painel e por voz
+  ("avisa as notificações na hora" / "para de avisar as
+  notificações"). Ignora spam, silenciosas, fixas e a mesma
+  conversa repetida; respeita o não perturbe; não interrompe
+  conversa em andamento.
+
+Entrega: **`jarvis-v17.apk`** (versionCode 17, mesma chave debug,
+instala por cima da v16). Link válido até 22/12/2026 de manhã
+(10:39 America/Sao_Paulo); renovar a cada versão:
+https://muse.ai/files/1400109153196110/2243174533292920/ddh9ypu61weoup5o37hzoj8w/jarvis-v17.apk
+
+Teste: instale por cima, abra o app (painel novo), saia e só fale
+"JARVIS, que horas são?" — sem apertar nada. Depois autorize as
+notificações em Mais → Modos e peça para alguém mandar mensagem:
+ele avisa na hora.
+
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)

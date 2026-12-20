@@ -69,6 +69,25 @@ object JarvisState {
     val notifications: MutableList<String> =
         Collections.synchronizedList(mutableListOf())
 
+    /** v17: fila de avisos instantâneos (app, título) para o serviço
+     *  falar na hora. Só nome do app/quem mandou — nunca o conteúdo,
+     *  nunca responder sozinho. */
+    val instantQueue: MutableList<Pair<String, String>> =
+        Collections.synchronizedList(mutableListOf())
+
+    fun queueInstant(app: String, title: String) {
+        synchronized(instantQueue) {
+            if (instantQueue.any { it.first == app && it.second == title }) return
+            instantQueue.add(app to title)
+            while (instantQueue.size > 6) instantQueue.removeAt(0)
+        }
+    }
+
+    fun drainInstant(): List<Pair<String, String>> =
+        synchronized(instantQueue) {
+            val out = instantQueue.toList(); instantQueue.clear(); out
+        }
+
     fun addNotification(entry: String) {
         synchronized(notifications) {
             if (notifications.firstOrNull() == entry) return
