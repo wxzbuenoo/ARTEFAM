@@ -33,6 +33,17 @@ object JarvisState {
     /** Motor de reconhecimento em uso: "no aparelho" ou "Google". */
     @Volatile var micEngine: String = "—"
 
+    // ---------- Recuperação automática da escuta (v13) ----------
+    /** Estado simples em pt-BR para o painel: Ouvindo / Pausado porque
+     *  outro app toca / Microfone sem permissão / Reiniciando escuta... */
+    @Volatile var listenStatus: String = "Desligado"
+    /** Último erro do microfone em linguagem simples ("" = nenhum). */
+    @Volatile var lastError: String = ""
+    /** False quando a permissão de microfone está faltando. */
+    @Volatile var micPermissionOk: Boolean = true
+    /** True enquanto o watchdog está tentando religar a escuta. */
+    @Volatile var recovering: Boolean = false
+
     // ---------- Voz JARVIS natural, sempre ativa (v10) ----------
     /** Nome da voz do TTS escolhida e em uso agora. */
     @Volatile var voiceName: String = "ainda não escolhida (ligue o plantão)"
@@ -65,6 +76,41 @@ object JarvisState {
             while (notifications.size > 10) notifications.removeAt(notifications.size - 1)
         }
     }
+
+    // ---------- Agentes / tarefas em paralelo (v13) ----------
+    /** Uma tarefa de um "agente" interno: rodando, concluída ou cancelada. */
+    data class AgentTask(
+        val id: Int, val name: String, var status: String,
+        val startedAt: Long, var endedAt: Long = 0L
+    )
+    val agents: MutableList<AgentTask> =
+        Collections.synchronizedList(mutableListOf())
+    private var nextAgentId = 1
+
+    @Synchronized
+    fun startAgent(name: String): Int {
+        val id = nextAgentId++
+        synchronized(agents) {
+            agents.add(0, AgentTask(id, name, "rodando", System.currentTimeMillis()))
+            // Mantém as recentes; concluídas antigas saem da lista.
+            while (agents.size > 12) agents.removeAt(agents.size - 1)
+        }
+        return id
+    }
+
+    fun finishAgent(id: Int, status: String = "concluída") {
+        synchronized(agents) {
+            agents.firstOrNull { it.id == id }?.let {
+                if (it.status == "rodando") {
+                    it.status = status
+                    it.endedAt = System.currentTimeMillis()
+                }
+            }
+        }
+    }
+
+    fun agentsSnapshot(): List<AgentTask> =
+        synchronized(agents) { agents.toList() }
 
     val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val protocols: MutableList<Protocol> = Collections.synchronizedList(mutableListOf())

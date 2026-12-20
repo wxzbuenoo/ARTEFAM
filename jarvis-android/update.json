@@ -1,7 +1,7 @@
 {
-  "versionCode": 12,
-  "versionName": "12.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1173180238790963/qc3809ob01q64bakraiayzvd/app-debug.apk",
-  "sha256": "8074d1a4dc88d5506fc8ffc4bb2b41e04322819aff424f8bc96d41269c39d26b",
-  "notes": "Diagnóstico de segurança honesto: painel SEGURANÇA DO CELULAR e comando 'verifica vírus' apontam apps fora da Play Store, permissões perigosas, acessibilidade, notificações, sobrepor tela e admin; botão Play Protect abre a verificação oficial; limpeza só do cache do JARVIS e lista de downloads grandes/antigos. Não é antivírus e nada é apagado sozinho. Link válido até 22/12/2026 de manhã; renovar a cada versão."
+  "versionCode": 13,
+  "versionName": "13.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/1828969185060128/8f11tc0mp33grthyuhkdcxqh/jarvis-v13.apk",
+  "sha256": "4ca236b2824b30264915bf7dd6e57e097db24372711238e818c79bf8af8ff64e",
+  "notes": "v13 urgente: microfone volta a ouvir (watchdog religa a escuta sozinho, troca reconhecedor on-device/padrao apos falhas, pausa por outro app com teto, Falar agora sempre limpa a sessao, aviso claro se faltar permissao). Chamar JARVIS interrompe fala/pensamento e foca no novo comando. Agentes/tarefas em paralelo no painel. Voz neural do filme (Antonio) padrao sempre ativa, Edge TTS consertado com timeout e disjuntor. Instale o jarvis-v13.apk (nome unico, apague app-debug antigos dos Downloads); instala por cima da v12, mesma chave. Link valido ate 22/12/2026 de manha (09:49 America/Sao_Paulo); renovar a cada versao."
 }

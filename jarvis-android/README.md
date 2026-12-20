@@ -306,6 +306,71 @@ antivírus de verdade e não pode apagar vírus** — quem detecta vírus é o
   `QUERY_ALL_PACKAGES`; ela só é usada nesta verificação, no aparelho.
 
 
+## v13 — microfone volta a ouvir, interrupção pelo nome e agentes em paralelo
+
+O Lucas relatou em 20/12/2026: "o microfone dele não está pegando
+mais. Ele não está mais respondendo". Causas prováveis achadas no
+código e corrigidas, sem remover nada:
+
+- **Watchdog do plantão**: a cada 4s ele confere se deveria estar
+  ouvindo; se a escuta caiu (erro durante fala/pensamento era
+  ignorado sem reinício, sessão morta sem sinal, fala/pensamento
+  presos), religa sozinho com backoff e sem apito. Se o Android
+  matou o plantão, abrir o app religa (se estava ligado).
+- **Fallback de reconhecedor nos dois sentidos**: falhou 3 vezes
+  seguidas num motor, troca on-device <-> padrão (Google) e registra
+  qual está em uso no painel. Antes o on-device era banido para
+  sempre na primeira falha e o padrão falhando não tinha volta.
+- **Pausa por outro app com teto (15 min) e retomada garantida**:
+  nunca fica preso pausado; se o vídeo ainda estiver tocando, pausa
+  de novo em menos de 1s.
+- **"Falar agora" sempre funciona**: limpa fala, pensamento, pausa e
+  reconhecedor travados e abre sessão nova na hora.
+- **Permissão de microfone**: sem ela o serviço não morre em
+  silêncio — painel mostra "Microfone sem permissão" com botão
+  **PERMITIR MICROFONE**, a notificação avisa, e ao conceder a escuta
+  volta sozinha.
+- **Estado claro no painel** em pt-BR simples: Ouvindo / Pausado
+  porque outro app toca / Microfone sem permissão / Reiniciando
+  escuta, com o último erro legível e o motor em uso.
+- **Voz neural nunca trava a escuta**: timeout curto, geração de
+  fala (thread atrasada não toca por cima da escuta nem mata a fala
+  nova) e fallback para o TTS do aparelho.
+- **Chamar "JARVIS" interrompe** (pedido do Lucas): durante fala ou
+  pensamento a escuta fica só procurando o nome (com proteção contra
+  o eco da própria voz); ao ouvir, cancela fala da nuvem e do
+  aparelho, limpa a fila, cancela a resposta anterior em andamento
+  e abre escuta imediata para o novo comando, sem resumo nem
+  explicação. "JARVIS, para" só interrompe.
+- **Agentes / tarefas em paralelo**: timer, lembrete, pedido pra Gi,
+  anotação, briefing, resumo, clima, segurança e cérebro rodam como
+  tarefas num só lugar — linha "Agentes rodando" na tela principal e
+  painel **AGENTES / TAREFAS EM PARALELO** em Mais opções, com
+  rodando/concluída/cancelada. Chamar "JARVIS" cancela só a tarefa
+  atual falada; as de segundo plano continuam. Limite honesto: é um
+  celular só — a voz fala uma coisa por vez e o cérebro gratuito
+  responde uma pergunta por vez.
+- **Voz do filme de verdade**: o Edge TTS estava quebrado (versão do
+  cliente fixa antiga recusada pelo serviço). Versão e User-Agent
+  atualizados juntos, cookie muid, timeout curto com disjuntor
+  (falhou seguido, pula o Edge por 45 min e usa Google/aparelho),
+  cache com a fonte real na chave e remoção da voz inexistente
+  Thalita do seletor. Ao atualizar para a v13, a voz neural Antônio
+  (calma, educada, confiante, "Pois não, senhor", sem clonar o ator)
+  vira o padrão sempre ativa — quem ficou na voz robótica do
+  aparelho sai dela; depois dá para trocar no seletor.
+- **Instalação sem confusão**: entrega com nome único
+  **`jarvis-v13.apk`** (cópia do `app-debug.apk`, mesma chave debug,
+  instala por cima da v12). Apague os `app-debug` antigos dos
+  Downloads antes — arquivo truncado/antigo era a provável causa do
+  "App não instalado". O `update.json` traz link novo + sha256 para
+  o atualizador interno conferir.
+
+Teste rápido: instale, abra o app, ligue o plantão, chame
+"JARVIS, que horas são?" — tem que responder falando. Depois peça
+"JARVIS, briefing" e, no meio da fala, chame "JARVIS" de novo: ele
+para na hora e ouve o próximo comando.
+
 ## Como instalar no celular (jeito fácil)
 
 1. Baixe o arquivo **`app-debug.apk`** (gerado na compilação, ver abaixo)
@@ -415,6 +480,7 @@ jarvis-android/
 │       ├── PhoneControl.kt        controle do celular (lanterna, DND, apps...)
 │       ├── JarvisNotificationListener.kt  notificações (só com autorização)
 │       ├── SecurityCheck.kt       diagnóstico de segurança (v12)
+│       ├── CloudVoice.kt          voz neural na nuvem (v11/v13)
 │       ├── GiFunctions.kt         funções estilo Gi: tarefas, investimento, pontuação
 │       ├── GiBridge.kt            ponte com a Gi: fila de pedidos + endpoint
 │       ├── Updater.kt             atualização dentro do app (update.json)

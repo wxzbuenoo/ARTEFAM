@@ -95,9 +95,21 @@ object Prefs {
      * ("cloud:antonio", "cloud:google", "device:<nome>"...).
      * Salva e reaplicada sempre, em toda fala.
      */
-    fun selectedVoice(ctx: Context): String =
-        prefs(ctx).getString("selected_voice", CloudVoice.DEFAULT_VOICE)
+    fun selectedVoice(ctx: Context): String {
+        val p = prefs(ctx)
+        // v13: ao atualizar, a voz neural do filme (Antônio) vira o
+        // padrão sempre ativa — quem ficou preso na voz robótica do
+        // aparelho sai dela. Depois ele pode trocar no seletor.
+        if (!p.getBoolean("voice_v13_neural", false)) {
+            p.edit().putBoolean("voice_v13_neural", true)
+                .putString("selected_voice", CloudVoice.DEFAULT_VOICE).apply()
+            return CloudVoice.DEFAULT_VOICE
+        }
+        val saved = p.getString("selected_voice", CloudVoice.DEFAULT_VOICE)
             ?: CloudVoice.DEFAULT_VOICE
+        // v13: voz removida do seletor (não existia no serviço).
+        return if (saved == "cloud:thalita") CloudVoice.DEFAULT_VOICE else saved
+    }
 
     fun setSelectedVoice(ctx: Context, id: String) =
         prefs(ctx).edit().putString("selected_voice", id).apply()

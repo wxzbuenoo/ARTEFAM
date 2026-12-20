@@ -57,10 +57,15 @@ class MainActivity : Activity() {
     private lateinit var partialText: TextView
     private lateinit var titleText: TextView
     private lateinit var modeText: TextView
+    private lateinit var permissionBanner: TextView
+    private lateinit var permissionButton: Button
+    private var micPermissionRequested = false
     private lateinit var telemetryText: TextView
     private lateinit var heardText: TextView
     private lateinit var replyText: TextView
     private lateinit var protocolsText: TextView
+    private lateinit var agentsText: TextView
+    private lateinit var agentsLine: TextView
     private lateinit var memoryText: TextView
     private lateinit var logText: TextView
     private lateinit var toggleButton: Button
@@ -263,6 +268,57 @@ class MainActivity : Activity() {
         }
         rootLayout.addView(modeText)
 
+        // v13: aviso claro quando falta permissão de microfone, com
+        // botão para conceder — nunca morrer em silêncio.
+        permissionBanner = TextView(this).apply {
+            text = "Microfone sem permissão, senhor. Sem ela eu não consigo ouvir."
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#ffb74d"))
+            setPadding(dp(10), dp(10), dp(10), dp(4))
+            visibility = View.GONE
+        }
+        rootLayout.addView(permissionBanner)
+        permissionButton = Button(this).apply {
+            text = "PERMITIR MICROFONE"
+            textSize = 15f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Color.parseColor("#02131f"))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#ffb74d"))
+            }
+            stateListAnimator = null
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
+            ).apply { topMargin = dp(8) }
+            visibility = View.GONE
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                if (!micPermissionRequested ||
+                    shouldShowRequestPermissionRationale(
+                        Manifest.permission.RECORD_AUDIO
+                    )
+                ) {
+                    micPermissionRequested = true
+                    requestPermissions(
+                        arrayOf(Manifest.permission.RECORD_AUDIO), 1
+                    )
+                } else {
+                    // Negada de vez: só nas configurações do app.
+                    try {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName")
+                            )
+                        )
+                    } catch (_: Exception) { }
+                }
+            }
+        }
+        rootLayout.addView(permissionButton)
+
         rootLayout.addView(TextView(this).apply {
             text = "assistente pessoal · de plantão pelo senhor"
             textSize = 11.5f
@@ -336,6 +392,13 @@ class MainActivity : Activity() {
             sendCommand("ativa o nao perturbe")
         })
         rootLayout.addView(essentialRow3)
+        agentsLine = TextView(this).apply {
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#9fe8ff"))
+            setPadding(dp(8), dp(10), dp(8), 0)
+        }
+        rootLayout.addView(agentsLine)
         rootLayout.addView(TextView(this).apply {
             text = "Pedir pra Gi: toque e fale \"pede pra Gi …\""
             textSize = 12f
@@ -385,6 +448,10 @@ class MainActivity : Activity() {
 
         protocolsText = valueText(14f).apply { typeface = Typeface.MONOSPACE }
         moreBox.addView(panel("PROTOCOLOS ATIVOS", protocolsText))
+
+        // v13: vários agentes/tarefas ao mesmo tempo, num só lugar.
+        agentsText = valueText(13.5f)
+        moreBox.addView(panel("AGENTES / TAREFAS EM PARALELO", agentsText))
 
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row1.addView(quickButton("BRIEFING", "briefing"))
@@ -1088,8 +1155,48 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         BluetoothHelper.refreshConnected(this)
+        // v13: se o Android matou o plantão (ele estava ligado e o
+        // Lucas não desligou), abrir o app religa sozinho. Se a
+        // permissão voltou com o plantão vivo, retoma a escuta.
+        if (hasMicPermission()) {
+            if (!JarvisService.running && Prefs.wasRunning(this)) {
+                try {
+                    startForegroundService(
+                        Intent(this, JarvisService::class.java)
+                            .setAction(JarvisService.ACTION_START)
+                    )
+                    JarvisState.addLog("Plantão religado ao abrir o app")
+                } catch (_: Exception) { }
+            } else if (JarvisService.running && !JarvisState.micPermissionOk) {
+                try {
+                    startForegroundService(
+                        Intent(this, JarvisService::class.java)
+                            .setAction(JarvisService.ACTION_REFRESH_SETTINGS)
+                    )
+                } catch (_: Exception) { }
+            }
+        }
         main.removeCallbacks(pollRunnable)
         main.post(pollRunnable)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // v13: concedeu o microfone -> volta a ouvir na hora, sem o
+        // Lucas precisar desligar e ligar o plantão.
+        if (hasMicPermission()) {
+            JarvisState.micPermissionOk = true
+            JarvisState.lastError = ""
+            try {
+                startForegroundService(
+                    Intent(this, JarvisService::class.java)
+                        .setAction(JarvisService.ACTION_LISTEN_ONCE)
+                )
+            } catch (_: Exception) { }
+        }
+        refreshUi()
     }
 
     override fun onPause() {
@@ -1124,14 +1231,14 @@ class MainActivity : Activity() {
     private fun refreshUi() {
         val running = JarvisService.running
         val mode = if (running) JarvisState.mode else "DESLIGADO"
-        modeText.text = when (mode) {
-            "SENTINELA" -> "● SENTINELA — esperando o chamado"
-            "ACORDADO" -> "● ACORDADO — ouvindo o senhor"
-            "FALANDO" -> "● FALANDO"
-            "PENSANDO" -> "● PENSANDO"
-            "IGNORANDO" -> "◐ IGNORANDO — outro app tocando"
-            "BOTAO" -> "○ MICROFONE DESLIGADO — toque no núcleo para falar"
-            else -> "○ DESLIGADO"
+        val micOk = hasMicPermission()
+        permissionBanner.visibility = if (micOk) View.GONE else View.VISIBLE
+        permissionButton.visibility = if (micOk) View.GONE else View.VISIBLE
+        // v13: estado em pt-BR simples, direto do serviço.
+        modeText.text = when {
+            !micOk -> "● Microfone sem permissão"
+            !running -> "○ Desligado"
+            else -> "● " + JarvisState.listenStatus
         }
         core.mode = mode
         core.armor = Prefs.armor(this)
@@ -1142,15 +1249,16 @@ class MainActivity : Activity() {
         micMeter.active = running
         micMeter.invalidate()
         micLabel.text = when {
+            !micOk -> "MICROFONE — SEM PERMISSÃO"
             !running -> "MICROFONE — DESLIGADO"
-            mode == "ACORDADO" || JarvisState.hearing -> "MICROFONE — OUVINDO O SENHOR"
-            mode == "FALANDO" -> "MICROFONE — PAUSADO (FALANDO)"
-            mode == "PENSANDO" -> "MICROFONE — PAUSADO (PENSANDO)"
-            mode == "IGNORANDO" -> "MICROFONE — PAUSADO (OUTRO APP TOCANDO)"
-            mode == "BOTAO" -> "MICROFONE — DESLIGADO (SÓ NO BOTÃO)"
-            else -> "MICROFONE — SÓ PROCURANDO O NOME"
+            else -> "MICROFONE — " + JarvisState.listenStatus.uppercase() +
+                " (" + JarvisState.micEngine + ")"
         }
         partialText.text = when {
+            !micOk -> "toque em PERMITIR MICROFONE para eu voltar a ouvir"
+            JarvisState.lastError.isNotBlank() &&
+                JarvisState.listenStatus == "Reiniciando escuta" ->
+                JarvisState.lastError
             JarvisState.partialHeard.isNotBlank() -> "“${JarvisState.partialHeard}”"
             mode == "IGNORANDO" -> "não estou ouvindo o vídeo, senhor"
             running && mode == "SENTINELA" ->
@@ -1172,7 +1280,11 @@ class MainActivity : Activity() {
         telemetryText.text = buildString {
             append("ESTADO   $mode\n")
             append("BATERIA  ${if (level >= 0) "$level%" else "—"}\n")
+            append("ESCUTA   ${JarvisState.listenStatus}\n")
             append("MIC      ${JarvisState.micStatus} (${JarvisState.micEngine})\n")
+            if (JarvisState.lastError.isNotBlank()) {
+                append("ÚLTIMO ERRO  ${JarvisState.lastError}\n")
+            }
             append("CÉREBRO  ${JarvisState.brainStatus}\n")
             append("MÍDIA    ${when {
                 JarvisState.mediaPlaying -> "outro app tocando (escuta pausada)"
@@ -1195,6 +1307,32 @@ class MainActivity : Activity() {
                 val left = maxOf(0L, (p.endsAt - now) / 1000)
                 "${p.label} — ${left / 60}:${"%02d".format(left % 60)}"
             }
+        }
+
+        val agents = JarvisState.agentsSnapshot()
+        val runningAgents = agents.filter { it.status == "rodando" }
+        agentsLine.text = if (runningAgents.isEmpty())
+            "Agentes: nenhum rodando agora — peça timer, anotação, pedido pra Gi…"
+        else "Agentes rodando: " + runningAgents.joinToString(" · ") { it.name }
+        agentsText.text = buildString {
+            if (agents.isEmpty()) append("nenhuma tarefa ainda\n")
+            agents.take(8).forEach { a ->
+                append(
+                    when (a.status) {
+                        "rodando" -> "● "
+                        "cancelada" -> "✕ "
+                        else -> "✓ "
+                    } + a.name + " — " + a.status + "\n"
+                )
+            }
+            append(
+                "Várias coisas ao mesmo tempo: timer, lembrete e pedido " +
+                    "pra Gi rodam em segundo plano enquanto você fala outra " +
+                    "coisa. Chamar \"JARVIS\" cancela só a tarefa atual " +
+                    "falada e foca na nova. Limite honesto: é um celular só " +
+                    "— a voz fala uma coisa por vez e o cérebro gratuito " +
+                    "responde uma pergunta por vez."
+            )
         }
 
         val facts = Prefs.facts(this)

@@ -29,6 +29,15 @@ import javax.net.ssl.SSLSocketFactory
  *  2. Google Translate TTS (voz natural pt-BR, também sem chave).
  *  3. Quem chama cai para o TTS do aparelho (sem internet/falha).
  *
+ * v13: o Edge passou a recusar versões antigas do cliente
+ * (Sec-MS-GEC-Version fixo em 130 quebrava a voz neural): versão e
+ * User-Agent atualizados juntos, cookie muid, timeout curto e
+ * disjuntor — após falhas seguidas o Edge é pulado por 45 min e a
+ * frase vai direto para o Google/aparelho, sem travar a escuta.
+ * O cache guarda a FONTE REAL na chave: áudio do Google nunca é
+ * gravado na chave do Edge (antes uma falha do Edge envenenava o
+ * cache com a voz errada para sempre).
+ *
  * Só o texto da frase falada sai do aparelho, para o serviço de voz.
  * Frases repetidas ficam em cache local (mp3), então confirmações
  * comuns falam na hora e até sem internet depois da primeira vez.
@@ -41,7 +50,8 @@ object CloudVoice {
     val CLOUD_VOICES = listOf(
         VoiceOption("cloud:antonio", "Antônio — masculina neural (padrão JARVIS)", "pt-BR-AntonioNeural"),
         VoiceOption("cloud:francisca", "Francisca — feminina neural", "pt-BR-FranciscaNeural"),
-        VoiceOption("cloud:thalita", "Thalita — feminina neural", "pt-BR-ThalitaMultilingualNeural"),
+        // v13: pt-BR-ThalitaMultilingualNeural não existe no serviço e
+        // foi removida do seletor (quem tinha ela salva cai no Antônio).
         VoiceOption("cloud:duarte", "Duarte — masculina neural (Portugal)", "pt-PT-DuarteNeural"),
         VoiceOption("cloud:raquel", "Raquel — feminina neural (Portugal)", "pt-PT-RaquelNeural"),
         VoiceOption("cloud:google", "Google — voz natural pt-BR", null)
@@ -57,13 +67,35 @@ object CloudVoice {
             ?: if (id.startsWith("device:")) "Aparelho — ${id.removePrefix("device:")}"
             else "Antônio — masculina neural (padrão JARVIS)"
 
-    private fun cacheFile(ctx: Context, voiceId: String, text: String): File {
+    // v13: disjuntor do Edge — falhou seguido, pula por um tempo.
+    @Volatile private var edgeFailures = 0
+    @Volatile private var edgeBlockedUntil = 0L
+    private const val EDGE_BLOCK_MS = 45 * 60_000L
+    private const val EDGE_FAIL_LIMIT = 2
+
+    // Cookie muid que o cliente Edge real manda (aleatório, sem conta).
+    private val muid: String by lazy {
+        val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        bytes.joinToString("") { "%02X".format(it) }
+    }
+
+    /** Chave do cache com a fonte REAL do áudio (edge/google). */
+    private fun cacheFile(ctx: Context, source: String, voiceId: String, text: String): File {
         val dir = File(ctx.cacheDir, "cloudvoice").apply { mkdirs() }
         val hash = MessageDigest.getInstance("SHA-256")
-            .digest("$voiceId|$text".toByteArray(Charsets.UTF_8))
+            .digest("$source|$voiceId|$text".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return File(dir, "$hash.mp3")
     }
+
+    private fun readCache(file: File): File? =
+        if (file.exists() && file.length() > 1000) file else null
+
+    private fun writeCache(file: File, bytes: ByteArray): File? = try {
+        file.writeBytes(bytes)
+        pruneCache(file.parentFile)
+        file
+    } catch (_: Exception) { null }
 
     /**
      * Busca o mp3 da frase (cache primeiro). Retorna null se nuvem
@@ -73,28 +105,42 @@ object CloudVoice {
     fun fetch(ctx: Context, voiceId: String, text: String): File? {
         val clean = text.trim()
         if (clean.isEmpty()) return null
-        val cached = cacheFile(ctx, voiceId, clean)
-        if (cached.exists() && cached.length() > 1000) {
-            lastSource = "nuvem (cache no aparelho)"
-            return cached
-        }
         val option = CLOUD_VOICES.firstOrNull { it.id == voiceId }
             ?: CLOUD_VOICES.first()
-        var bytes: ByteArray? = null
+        // 1) Edge neural (se for voz Edge e o disjuntor estiver fechado)
         if (option.edgeVoice != null) {
-            bytes = try { edgeTts(option.edgeVoice, clean) } catch (_: Exception) { null }
-            if (bytes != null) lastSource = "nuvem neural (${option.label.substringBefore(" —")})"
+            val edgeCache = cacheFile(ctx, "edge", option.id, clean)
+            readCache(edgeCache)?.let {
+                lastSource = "nuvem neural (cache no aparelho)"
+                return it
+            }
+            if (System.currentTimeMillis() >= edgeBlockedUntil) {
+                val bytes = try { edgeTts(option.edgeVoice, clean) }
+                    catch (_: Exception) { null }
+                if (bytes != null && bytes.size > 1000) {
+                    edgeFailures = 0
+                    lastSource = "nuvem neural (${option.label.substringBefore(" —")})"
+                    return writeCache(edgeCache, bytes)
+                }
+                // Falhou: conta para o disjuntor e segue para o Google
+                // SEM gravar o áudio do Google na chave do Edge.
+                edgeFailures++
+                if (edgeFailures >= EDGE_FAIL_LIMIT) {
+                    edgeBlockedUntil = System.currentTimeMillis() + EDGE_BLOCK_MS
+                    edgeFailures = 0
+                }
+            }
         }
-        if (bytes == null) {
-            bytes = try { googleTts(clean) } catch (_: Exception) { null }
-            if (bytes != null) lastSource = "nuvem Google (voz natural)"
+        // 2) Google natural (cache próprio, fonte real na chave)
+        val googleCache = cacheFile(ctx, "google", "cloud:google", clean)
+        readCache(googleCache)?.let {
+            lastSource = "nuvem Google (cache no aparelho)"
+            return it
         }
+        val bytes = try { googleTts(clean) } catch (_: Exception) { null }
         if (bytes == null || bytes.size < 1000) return null
-        return try {
-            cached.writeBytes(bytes)
-            pruneCache(cached.parentFile)
-            cached
-        } catch (_: Exception) { null }
+        lastSource = "nuvem Google (voz natural)"
+        return writeCache(googleCache, bytes)
     }
 
     private fun pruneCache(dir: File?) {
@@ -104,19 +150,31 @@ object CloudVoice {
         } catch (_: Exception) { }
     }
 
-    /** Toca o mp3 e espera terminar (fora da thread principal). */
-    fun playBlocking(file: File) {
+    // v13: parar a fala da nuvem na hora (chamar "JARVIS" interrompe).
+    @Volatile private var currentPlayer: MediaPlayer? = null
+    @Volatile private var currentDone: Object? = null
+
+    fun stopCurrent() {
+        try { currentPlayer?.stop() } catch (_: Exception) { }
+        currentDone?.let { synchronized(it) { it.notifyAll() } }
+    }
+
+    /** Toca o mp3 e espera terminar, com teto (fora da thread principal). */
+    fun playBlocking(file: File, maxMs: Long = 45_000L) {
         val player = MediaPlayer()
+        currentPlayer = player
         try {
             player.setDataSource(file.absolutePath)
             player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC)
             player.prepare()
             val done = Object()
+            currentDone = done
             player.setOnCompletionListener { synchronized(done) { done.notifyAll() } }
             player.setOnErrorListener { _, _, _ -> synchronized(done) { done.notifyAll() }; true }
             player.start()
-            synchronized(done) { done.wait(60_000) }
+            synchronized(done) { done.wait(maxMs.coerceIn(3_000L, 60_000L)) }
         } finally {
+            if (currentPlayer === player) { currentPlayer = null; currentDone = null }
             try { player.release() } catch (_: Exception) { }
         }
     }
@@ -135,8 +193,8 @@ object CloudVoice {
                     "?ie=UTF-8&client=tw-ob&tl=pt-BR&q=$q"
             )
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6000
-                readTimeout = 10000
+                connectTimeout = 4000
+                readTimeout = 6000
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
             }
             if (conn.responseCode != 200) return null
@@ -173,10 +231,18 @@ object CloudVoice {
             .joinToString("") { "%02X".format(it) }
         val path = "/consumer/speech/synthesize/readaloud/edge/v1" +
             "?TrustedClientToken=$EDGE_TOKEN&Sec-MS-GEC=$gec" +
-            "&Sec-MS-GEC-Version=1-130.0.2849.68&ConnectionId=${uuidNoDash()}"
-        val socket = (SSLSocketFactory.getDefault()
-            .createSocket("speech.platform.bing.com", 443) as javax.net.ssl.SSLSocket)
-        socket.soTimeout = 12000
+            // v13: versão atual do cliente Edge (130 era recusada);
+            // User-Agent abaixo acompanha a MESMA versão.
+            "&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=${uuidNoDash()}"
+        val plain = java.net.Socket()
+        plain.connect(
+            java.net.InetSocketAddress("speech.platform.bing.com", 443), 4_000
+        )
+        val socket = ((SSLSocketFactory.getDefault() as SSLSocketFactory)
+            .createSocket(plain, "speech.platform.bing.com", 443, true)
+            as javax.net.ssl.SSLSocket)
+        socket.soTimeout = 4_000
+        val deadline = System.currentTimeMillis() + 7_000L
         try {
             val out = socket.outputStream
             val input = DataInputStream(BufferedInputStream(socket.inputStream))
@@ -189,9 +255,10 @@ object CloudVoice {
                 "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
                 "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n" +
                 "Origin: chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold\r\n" +
+                "Cookie: muid=$muid\r\n" +
                 "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 " +
-                "Safari/537.36 Edg/130.0.0.0\r\n\r\n"
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 " +
+                "Safari/537.36 Edg/143.0.3650.75\r\n\r\n"
             out.write(handshake.toByteArray(Charsets.US_ASCII)); out.flush()
             // Lê o cabeçalho da resposta até a linha em branco.
             val header = StringBuilder()
@@ -229,6 +296,9 @@ object CloudVoice {
             val fragment = ByteArrayOutputStream()
             var fragmentOpcode = -1
             while (true) {
+                // Timeout curto de verdade: passou do prazo, desiste e
+                // quem chama cai para Google/aparelho sem travar.
+                if (System.currentTimeMillis() > deadline) return null
                 val b0 = input.read(); if (b0 < 0) break
                 val b1 = input.read(); if (b1 < 0) break
                 val fin = (b0 and 0x80) != 0
