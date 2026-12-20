@@ -1,7 +1,7 @@
 {
   "versionCode": 13,
   "versionName": "13.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/1828969185060128/8f11tc0mp33grthyuhkdcxqh/jarvis-v13.apk",
-  "sha256": "4ca236b2824b30264915bf7dd6e57e097db24372711238e818c79bf8af8ff64e",
-  "notes": "v13 urgente: microfone volta a ouvir (watchdog religa a escuta sozinho, troca reconhecedor on-device/padrao apos falhas, pausa por outro app com teto, Falar agora sempre limpa a sessao, aviso claro se faltar permissao). Chamar JARVIS interrompe fala/pensamento e foca no novo comando. Agentes/tarefas em paralelo no painel. Voz neural do filme (Antonio) padrao sempre ativa, Edge TTS consertado com timeout e disjuntor. Instale o jarvis-v13.apk (nome unico, apague app-debug antigos dos Downloads); instala por cima da v12, mesma chave. Link valido ate 22/12/2026 de manha (09:49 America/Sao_Paulo); renovar a cada versao."
+  "apkUrl": "https://muse.ai/files/1400109153196110/1836029274336976/j80snoeii62v8bnwbdf5sr2q/jarvis-v13.apk",
+  "sha256": "27eed43406975b72a95d96ef383368817d60af0a3ecff63f8c3ebf8c6b7570f5",
+  "notes": "v13 urgente: microfone volta a ouvir (watchdog religa a escuta sozinho, troca reconhecedor on-device/padrao apos falhas, pausa por outro app com teto, Falar agora sempre limpa a sessao, aviso claro se faltar permissao). Chamar JARVIS interrompe fala/pensamento e foca no novo comando. Agentes/tarefas em paralelo e modo proativo com limites no painel. Voz neural do filme (Antonio) padrao sempre ativa, Edge TTS consertado com timeout e disjuntor. Instale o jarvis-v13.apk (nome unico, apague app-debug antigos dos Downloads); instala por cima da v12, mesma chave. Link valido ate 22/12/2026 de manha (09:52 America/Sao_Paulo); renovar a cada versao."
 }

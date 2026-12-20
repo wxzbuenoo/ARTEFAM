@@ -74,6 +74,7 @@ class MainActivity : Activity() {
     private lateinit var bootSwitch: Switch
     private lateinit var beepSwitch: Switch
     private lateinit var ignoreAppsSwitch: Switch
+    private lateinit var proactiveSwitch: Switch
     private lateinit var updateText: TextView
     private lateinit var updateProgressBar: ProgressBar
     private lateinit var updateUrlField: EditText
@@ -1052,6 +1053,27 @@ class MainActivity : Activity() {
         modesBox.addView(bootSwitch)
         modesBox.addView(beepSwitch)
         modesBox.addView(ignoreAppsSwitch)
+        proactiveSwitch = toggleRow(
+            "Modo proativo (decisões úteis com limites)", Prefs.proactive(this)
+        ) { value ->
+            Prefs.setProactive(this, value)
+            if (JarvisService.running) {
+                startService(
+                    Intent(this, JarvisService::class.java)
+                        .setAction(JarvisService.ACTION_REFRESH_SETTINGS)
+                )
+            }
+        }
+        modesBox.addView(proactiveSwitch)
+        modesBox.addView(valueText(12f).apply {
+            text = "Proativo: a partir das tarefas/compromissos que você " +
+                "anotou no app, ele agenda lembrete 30 min antes sozinho, " +
+                "sugere alarme (pergunta antes), avisa bateria baixa, " +
+                "tarefa vencendo e pedido pra Gi parado. Nunca gasta, " +
+                "nunca manda mensagem a terceiros, nunca mexe em conta. " +
+                "Agenda do celular só se você autorizar (não lida agora)."
+            setTextColor(Color.parseColor("#8fc3de"))
+        })
         modesBox.addView(valueText(12f).apply {
             text = "Com isso ligado, se o YouTube ou outro app estiver " +
                 "tocando, o JARVIS pausa a escuta para não ouvir o vídeo " +

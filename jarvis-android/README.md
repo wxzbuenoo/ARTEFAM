@@ -359,6 +359,16 @@ código e corrigidas, sem remover nada:
   (calma, educada, confiante, "Pois não, senhor", sem clonar o ator)
   vira o padrão sempre ativa — quem ficou na voz robótica do
   aparelho sai dela; depois dá para trocar no seletor.
+- **Modo proativo com limites** (pedido do Lucas): a partir das
+  tarefas/compromissos que ele anotou no app, agenda sozinho lembrete
+  30 min antes (interno e reversível), avisa compromisso em até 1h e
+  sugere alarme perguntando curto ("quer que eu ative um alarme
+  também?" — "sim" abre o despertador para ele confirmar), avisa
+  bateria baixa, tarefa vencendo e pedido pra Gi parado há 2h.
+  Interruptor em Mais opções → Modos, ou por voz "liga/desliga o
+  proativo". Limites: nunca gasta, nunca manda mensagem a terceiros,
+  nunca mexe em conta; agenda do celular só com autorização dele
+  (não lida nesta versão); silêncio proativo de madrugada (23h-7h).
 - **Instalação sem confusão**: entrega com nome único
   **`jarvis-v13.apk`** (cópia do `app-debug.apk`, mesma chave debug,
   instala por cima da v12). Apague os `app-debug` antigos dos

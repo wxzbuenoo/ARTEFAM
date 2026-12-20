@@ -153,6 +153,17 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     @Volatile private var ownSpeechText = ""
     private var bargeErrors = 0
     private val timerAgentIds = mutableMapOf<String, Int>()
+    // v13 proativo: alarme sugerido aguardando o "sim" do Lucas.
+    private var pendingAlarmHour = -1
+    private var pendingAlarmMinute = 0
+    private var pendingAlarmLabel = ""
+    private val proactiveRunnable = object : Runnable {
+        override fun run() {
+            if (!running) return
+            proactiveCheck()
+            if (running) main.postDelayed(this, 5 * 60_000L)
+        }
+    }
     private var smoothedLevel = 0f
     private var permissionErrorSpoken = false
     private var pendingUtterances = 0
@@ -302,6 +313,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
         maybeAutoCheckUpdate()
         scheduleTaskReminders() // v8: lembretes das tarefas com hora
+        main.removeCallbacks(proactiveRunnable)
+        main.postDelayed(proactiveRunnable, 60_000L) // v13: modo proativo
         // v10: voz natural sempre ativa, reaplicada a cada início do plantão.
         applyJarvisVoice()
         if (announce && hasMicPermission()) speak("JARVIS de plantão, senhor.")
@@ -1451,6 +1464,32 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             interruptCurrent(openListen = true)
             return
         }
+        // v13 proativo: "sim" ativa o alarme sugerido (ele confirma
+        // na tela do despertador; nada é criado escondido).
+        if (pendingAlarmHour >= 0 &&
+            command in setOf("sim", "pode", "ativa", "ativa sim", "quero", "pode ativar")
+        ) {
+            val h = pendingAlarmHour; val m = pendingAlarmMinute
+            pendingAlarmHour = -1
+            speak(PhoneControl.setAlarm(this, h, m))
+            return
+        }
+        if (command.contains("desliga o proativo") ||
+            command.contains("modo proativo desligado") ||
+            command.contains("para de sugerir")
+        ) {
+            Prefs.setProactive(this, false)
+            speak("Modo proativo desligado, senhor.")
+            return
+        }
+        if (command.contains("liga o proativo") ||
+            command.contains("modo proativo")
+        ) {
+            Prefs.setProactive(this, true)
+            scheduleTaskReminders()
+            speak("Modo proativo ligado, senhor. Aviso antes dos compromissos que o senhor anotar.")
+            return
+        }
         val now = System.currentTimeMillis()
         if (now > awakeUntil) awakeHardCap = now + AWAKE_WINDOW_MS + 20_000L
         awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
@@ -2113,6 +2152,98 @@ speak("Seletor aberto, senhor.")
         JarvisState.removeProtocol(label)
         JarvisState.addProtocol(label, task.dueAt)
         main.postDelayed(runnable, task.dueAt - System.currentTimeMillis())
+        // v13 proativo: lembrete 30 min antes, agendado sozinho
+        // (interno e reversível; desligável no painel).
+        val earlyLabel = "Lembrete antecipado: ${task.text}"
+        val earlyAt = task.dueAt - 30 * 60_000L
+        timerRunnables[earlyLabel]?.let { main.removeCallbacks(it) }
+        if (Prefs.proactive(this) && earlyAt > System.currentTimeMillis()) {
+            val early = Runnable {
+                timerRunnables.remove(earlyLabel)
+                JarvisState.removeProtocol(earlyLabel)
+                if (running && Prefs.proactive(this)) {
+                    speak("Senhor, em 30 minutos: ${task.text}.")
+                }
+            }
+            timerRunnables[earlyLabel] = early
+            JarvisState.removeProtocol(earlyLabel)
+            JarvisState.addProtocol(earlyLabel, earlyAt)
+            main.postDelayed(early, earlyAt - System.currentTimeMillis())
+        }
+    }
+
+    /**
+     * v13: decisões úteis com limites, só a partir do que o Lucas
+     * anotou no app. Automático só no reversível (lembrete interno);
+     * alarme é sugestão com pergunta curta. Sem gastar, sem mensagem
+     * a terceiros, sem mexer em conta, sem agenda do celular sem
+     * autorização. Silêncio proativo de madrugada (23h-7h) e quando
+     * outro app está tocando/falando/pensando.
+     */
+    private fun proactiveCheck() {
+        if (!running || !Prefs.proactive(this)) return
+        if (speaking || thinking || mediaPaused) return
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (hour >= 23 || hour < 7) return
+        val now = System.currentTimeMillis()
+        val notified = Prefs.proactiveNotified(this)
+        val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        // Compromisso em até 1h: avisa e sugere alarme (pergunta).
+        for (task in GiFunctions.openTasks(this)) {
+            if (task.dueAt in (now + 1)..(now + 60 * 60_000L)) {
+                val key = "compromisso-${task.id}-$day"
+                if (key !in notified) {
+                    Prefs.markProactiveNotified(this, key)
+                    val cal = Calendar.getInstance()
+                        .apply { timeInMillis = task.dueAt }
+                    pendingAlarmHour = cal.get(Calendar.HOUR_OF_DAY)
+                    pendingAlarmMinute = cal.get(Calendar.MINUTE)
+                    pendingAlarmLabel = task.text
+                    JarvisState.finishAgent(
+                        JarvisState.startAgent("Proativo: compromisso ${task.text.take(30)}"),
+                        "concluída"
+                    )
+                    speak(
+                        "Senhor, compromisso às " +
+                            SimpleDateFormat("HH:mm", Locale("pt", "BR"))
+                                .format(Date(task.dueAt)) +
+                            ": ${task.text}. Já deixei lembrete 30 minutos " +
+                            "antes. Quer que eu ative um alarme também?"
+                    )
+                    return
+                }
+            }
+            // Tarefa vencida há mais de 30 min e ainda aberta.
+            if (task.dueAt in 1 until (now - 30 * 60_000L)) {
+                val key = "vencida-${task.id}-$day"
+                if (key !in notified) {
+                    Prefs.markProactiveNotified(this, key)
+                    speak("Senhor, tarefa vencendo: ${task.text}. Quer concluir ou remarcar?")
+                    return
+                }
+            }
+        }
+        // Bateria baixa (uma vez até recarregar).
+        val level = batteryLevel()
+        if (level in 1..20) {
+            if ("bateria-baixa" !in notified) {
+                Prefs.markProactiveNotified(this, "bateria-baixa")
+                speak("Senhor, bateria em $level%. Melhor colocar para carregar.")
+                return
+            }
+        } else if (level > 30) {
+            Prefs.clearProactiveNotified(this, "bateria-baixa")
+        }
+        // Pedido pra Gi parado há mais de 2h.
+        val stale = GiBridge.pending(this)
+            .firstOrNull { now - it.createdAt > 2 * 60 * 60_000L }
+        if (stale != null) {
+            val key = "gi-parado-${stale.id}-$day"
+            if (key !in notified) {
+                Prefs.markProactiveNotified(this, key)
+                speak("Senhor, tem pedido pra Gi parado: ${stale.text}. Diga envia pra Gi quando quiser.")
+            }
+        }
     }
 
     private fun cancelTaskReminder(task: GiFunctions.Task) {

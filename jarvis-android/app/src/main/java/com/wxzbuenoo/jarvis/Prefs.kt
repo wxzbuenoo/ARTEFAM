@@ -157,6 +157,36 @@ object Prefs {
     fun setIgnoreOtherApps(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("ignore_other_apps", value).apply()
 
+    // ---------- Modo proativo com limites (v13) ----------
+
+    /**
+     * Ligado por padrão a pedido do Lucas: a partir do que ELE anotou
+     * no app (tarefas/compromissos), o JARVIS avisa antes, lembra de
+     * bateria baixa/tarefa vencendo/pedido pra Gi parado e agenda
+     * lembrete antecipado sozinho (reversível). Alarme ele só sugere
+     * e pergunta — nunca gasta, nunca manda mensagem a terceiros,
+     * nunca mexe em conta. Agenda do celular só com autorização dele
+     * (não lida nesta versão).
+     */
+    fun proactive(ctx: Context): Boolean = prefs(ctx).getBoolean("proactive", true)
+    fun setProactive(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("proactive", value).apply()
+
+    /** Avisos proativos já dados (para não repetir o mesmo aviso). */
+    fun proactiveNotified(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet("proactive_notified", emptySet()) ?: emptySet()
+    fun markProactiveNotified(ctx: Context, key: String) {
+        val set = proactiveNotified(ctx).toMutableSet()
+        set.add(key)
+        // Não deixa crescer para sempre: guarda os mais recentes.
+        prefs(ctx).edit()
+            .putStringSet("proactive_notified", set.toList().takeLast(80).toSet()).apply()
+    }
+    fun clearProactiveNotified(ctx: Context, prefix: String) {
+        val set = proactiveNotified(ctx).filter { !it.startsWith(prefix) }.toSet()
+        prefs(ctx).edit().putStringSet("proactive_notified", set).apply()
+    }
+
     // ---------- Plantão no boot ----------
 
     fun bootStart(ctx: Context): Boolean = prefs(ctx).getBoolean("boot_start", true)
