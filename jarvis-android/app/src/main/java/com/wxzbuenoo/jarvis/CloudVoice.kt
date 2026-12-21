@@ -65,6 +65,17 @@ object CloudVoice {
 
     @Volatile var lastSource: String = "ainda não falou nesta sessão"
 
+    /** v23: áudio + fonte REAL daquela frase, capturados juntos.
+     *  Com a pré-busca da próxima frase rodando enquanto a atual
+     *  toca, o lastSource global já aponta para a próxima; quem
+     *  toca usa a fonte que veio com o arquivo, sem trocar. */
+    data class Fetched(val file: File, val source: String)
+
+    fun fetchWithSource(ctx: Context, voiceId: String, text: String): Fetched? {
+        val file = fetch(ctx, voiceId, text) ?: return null
+        return Fetched(file, lastSource)
+    }
+
     /** v14: frases comuns pré-baixadas ao ligar o plantão, para a
      *  primeira fala já sair na voz neural (cache), sem robô. */
     val COMMON_PHRASES = listOf(

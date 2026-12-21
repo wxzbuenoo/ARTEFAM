@@ -871,3 +871,35 @@ Correção, sem mexer no resto da v21:
 - Migração: quem ficou preso numa voz antiga do seletor volta para
   o Antônio neural sempre ativo. Painel mostra quem está falando
   já durante a fala.
+
+## v23 — voz sem cortes entre frases (21/12/2026, madrugada)
+
+Melhoria da madrugada, no núcleo (a voz da v22 ainda não foi
+confirmada no aparelho, então nada de função nova solta). Dois
+cortes reais achados no código da fala:
+
+- **Buraco entre frases**: ele só buscava o áudio da próxima frase
+  depois que a atual acabava — silêncio no meio da resposta. Agora
+  a próxima frase é **pré-buscada enquanto a atual toca**, então a
+  fala emenda com só a pausa natural de respiro.
+- **Resto perdido**: se a nuvem falhasse numa frase do meio, o
+  resto da resposta sumia calado. Agora ele tenta de novo uma vez
+  (a rede estava viva segundos antes) e, se ainda assim não vier,
+  **o resto sai na voz do aparelho** — resposta cortada, nunca. O
+  painel diz honestamente quando isso acontece.
+- A fonte da voz (neural/Google/embutida) agora anda junto com cada
+  frase, então o painel e o ritmo mostram quem está falando de
+  verdade mesmo com a pré-busca rodando.
+
+Entrega: **`jarvis-v23.apk`** (versionCode 23, mesma chave debug,
+instala por cima da v22; certificado conferido idêntico).
+sha256 `521d7b794cf5834a8daa239ed1981f895f75c9c742e5da1bc584f1d63a33b426`.
+O link temporário de download desta vez não saiu (o serviço
+reiniciou no meio do upload e o resultado ficou incerto), então o
+`apkUrl` do update.json ficou vazio: o app avisa da versão nova,
+mas quem instala é o Lucas pelo arquivo recebido no chat. Só o
+teste no aparelho confirma a voz sem cortes.
+
+Teste: instale por cima, abra uma vez e fale "JARVIS, resumo da
+manhã" — a fala longa tem que emendar frase com frase, sem buraco
+e sem perder o final.

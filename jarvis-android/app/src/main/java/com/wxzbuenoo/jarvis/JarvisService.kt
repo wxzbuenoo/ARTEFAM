@@ -669,39 +669,88 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 }
             }, safetyMs)
             Thread {
+                // v23 VOZ SEM CORTES ENTRE FRASES: antes ele buscava a
+                // próxima frase só DEPOIS que a atual acabava — buraco
+                // de silêncio no meio da resposta — e, se a nuvem
+                // falhasse numa frase do meio, o resto sumia calado.
+                // Agora a próxima frase é pré-buscada enquanto a atual
+                // toca, e o que a nuvem não entregar é falado pela voz
+                // do aparelho: resposta cortada, nunca.
                 val chunks = splitForSpeech(text)
+                fun fetchChunk(chunk: String, retry: Boolean): CloudVoice.Fetched? {
+                    val first = try {
+                        CloudVoice.fetchWithSource(this@JarvisService, selected, chunk)
+                    } catch (_: Exception) { null }
+                    if (first != null || !retry) return first
+                    // Rede estava viva segundos atrás (frase anterior
+                    // falou): uma segunda chance antes de cair pro
+                    // aparelho. Na primeira frase não repete, para não
+                    // dobrar a espera sem internet.
+                    return try {
+                        CloudVoice.fetchWithSource(this@JarvisService, selected, chunk)
+                    } catch (_: Exception) { null }
+                }
+                var pending = java.util.concurrent.FutureTask<CloudVoice.Fetched?> {
+                    fetchChunk(chunks.first(), retry = false)
+                }
+                Thread(pending).apply { isDaemon = true; start() }
+                var remaining: String? = null
+                var lastSpokenSource = CloudVoice.lastSource
                 for ((index, chunk) in chunks.withIndex()) {
                     if (gen != speechGen.get()) break
-                    val file = try {
-                        CloudVoice.fetch(this@JarvisService, selected, chunk)
-                    } catch (_: Exception) { null }
-                    if (file == null) break
+                    val fetched = try { pending.get() } catch (_: Exception) { null }
                     if (gen != speechGen.get()) break
+                    if (fetched == null) {
+                        remaining = chunks.drop(index).joinToString(" ")
+                        break
+                    }
+                    // Pré-busca a próxima enquanto esta toca.
+                    if (index < chunks.lastIndex) {
+                        val next = chunks[index + 1]
+                        pending = java.util.concurrent.FutureTask<CloudVoice.Fetched?> {
+                            fetchChunk(next, retry = true)
+                        }
+                        Thread(pending).apply { isDaemon = true; start() }
+                    }
                     spokeAny.set(true)
-                    // v22: painel honesto de quem está falando, já
-                    // durante a fala (não só no fim).
-                    JarvisState.voiceSource = CloudVoice.lastSource
+                    lastSpokenSource = fetched.source
+                    // Painel honesto de quem está falando, já durante
+                    // a fala, com a fonte DESTA frase (v22/v23).
+                    JarvisState.voiceSource = fetched.source
                     try {
                         CloudVoice.playBlocking(
-                            file,
+                            fetched.file,
                             (16_000L + chunk.length * 180L).coerceAtMost(55_000L),
-                            if (CloudVoice.lastSource.contains("Google")) 0.92f else 1f
+                            if (fetched.source.contains("Google")) 0.92f else 1f
                         )
-                    } catch (_: Exception) { break }
+                    } catch (_: Exception) {
+                        if (index < chunks.lastIndex) {
+                            remaining = chunks.drop(index + 1).joinToString(" ")
+                        }
+                        break
+                    }
                     if (index < chunks.lastIndex) {
                         try { Thread.sleep(pauseAfter(chunk)) } catch (_: Exception) { }
                     }
                 }
                 if (gen != speechGen.get()) return@Thread // fala substituída
-                JarvisState.voiceSource = if (spokeAny.get()) CloudVoice.lastSource
-                    else "aparelho (nuvem falhou — voz robótica, verifique a internet)"
                 JarvisState.voiceName = CloudVoice.labelFor(selected)
-                main.post {
-                    if (gen != speechGen.get()) return@post
-                    if (!spokeAny.get()) {
-                        // Sem internet/nuvem fora: voz do aparelho.
-                        speakDevice(text)
-                    } else {
+                val rest = remaining
+                if (rest != null) {
+                    JarvisState.voiceSource = if (spokeAny.get())
+                        "nuvem falhou no meio — resto na voz do aparelho"
+                    else "aparelho (nuvem falhou — voz robótica, verifique a internet)"
+                    JarvisState.addLog("Nuvem não entregou uma frase: resto na voz do aparelho")
+                    main.post {
+                        if (gen != speechGen.get()) return@post
+                        // Sem nuvem (ou nuvem caiu no meio): o resto
+                        // sai na voz do aparelho, sem perder nada.
+                        speakDevice(rest)
+                    }
+                } else {
+                    JarvisState.voiceSource = lastSpokenSource
+                    main.post {
+                        if (gen != speechGen.get()) return@post
                         pendingUtterances = 1
                         onSpeechFinished("jarvis-$gen-cloud")
                     }
