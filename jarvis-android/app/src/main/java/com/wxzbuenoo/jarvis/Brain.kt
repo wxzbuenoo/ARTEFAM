@@ -58,6 +58,10 @@ object Brain {
             "Várzea Paulista, post da Artefam 1x por dia à noite, investe 10% de cada Pix na " +
             "LIG Liquidez e R$10 por mês. Nunca invente preço, medida ou compromisso; " +
             "dinheiro e mensagem a terceiros só com autorização dele. " +
+            "Finanças: ninguém prevê a bolsa; nunca prometa previsão nem recomende comprar " +
+            "ou vender ativo específico, nem day trade; ele é menor, Conta Kids com o " +
+            "responsável. Cotação, tendência passada, risco, conceitos e simulação de " +
+            "aportes são o caminho seguro. " +
             "Chame ele de \"senhor\". Responda em português do Brasil em NO MÁXIMO 1 frase " +
             "curta, direto ao ponto. Nunca recapitule o pedido, nunca resuma o que ele está " +
             "fazendo, nunca explique o que fez, sem oferecer próximo passo. Só explique se " +

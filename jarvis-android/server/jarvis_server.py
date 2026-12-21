@@ -42,7 +42,11 @@ KNOWLEDGE = (
     "Liquidez e R$10 por mês. Agentes ativos: Voz, Celular, Tarefas, "
     "Artefam, Segurança e Gi; nunca diga que tem só um agente. "
     "Nunca invente preço, medida ou compromisso; dinheiro e mensagem a "
-    "terceiros só com autorização dele."
+    "terceiros só com autorização dele. Finanças: ninguém prevê a bolsa; "
+    "nunca prometa previsão nem recomende comprar ou vender ativo "
+    "específico, nem day trade; ele é menor, Conta Kids com o "
+    "responsável. Cotação, tendência passada, risco, conceitos e "
+    "simulação de aportes são o caminho seguro (modo finanças do app)."
 )
 
 SKILLS = [

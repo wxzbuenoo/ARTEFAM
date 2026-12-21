@@ -2056,6 +2056,10 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             command.contains("meu investimento") || command.contains("investimento do mes") ||
                 command.contains("quanto investi") || command == "investimento" ->
                 investmentSummary()
+            // v24 modo finanças seguro: conceitos, cotação/tendência
+            // passada/risco e simulação de aportes. Nunca prevê a
+            // bolsa nem recomenda comprar/vender ativo (Finance.kt).
+            Finance.isFinance(command) -> financeCommand(command)
             artefamQuoteCommand(command) -> Unit // v18 Artefam forte
             giShortcutText(command) != null -> {
                 val text = giShortcutText(command)!!
@@ -2111,7 +2115,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 }
             }
             command.contains("comandos") || command == "ajuda" ->
-                speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. E também: verifica vírus, quantos agentes, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.", long = true)
+                speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. Finanças — cotação e tendência passada de um ativo, conceitos e simulação de aportes, sem prever a bolsa. E também: verifica vírus, quantos agentes, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.", long = true)
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -2943,6 +2947,28 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 "dez por cento para a LIG ${GiFunctions.moneyText(ten)}, " +
                 "aportes ${GiFunctions.moneyText(aportes)}, senhor."
         )
+    }
+
+    /**
+     * v24 modo finanças: silêncio enquanto busca (cotação/Selic),
+     * só a resposta final curta. Chamado de novo cancela a busca.
+     */
+    private fun financeCommand(command: String) {
+        val gen = taskGen.get()
+        val agentId = JarvisState.startAgent("Agente Tarefas: finanças")
+        foregroundAgentId = agentId
+        thinking = true; thinkingSince = System.currentTimeMillis()
+        JarvisState.mode = "PENSANDO"
+        updateListenStatus()
+        startBargeInListening()
+        thread(name = "jarvis-financas") {
+            val reply = try {
+                Finance.answer(command)
+            } catch (_: Exception) {
+                "Não consegui ler isso agora, senhor. Sem número inventado."
+            }
+            speakIfCurrent(gen, agentId, reply, long = true)
+        }
     }
 
     private fun startPunctuation() {

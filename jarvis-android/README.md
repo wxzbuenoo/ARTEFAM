@@ -903,3 +903,48 @@ teste no aparelho confirma a voz sem cortes.
 Teste: instale por cima, abra uma vez e fale "JARVIS, resumo da
 manhã" — a fala longa tem que emendar frase com frase, sem buraco
 e sem perder o final.
+
+## v24 — modo finanças seguro (21/12/2026)
+
+Pedido do Lucas: ajuda com finanças, "IA de trader que tenta prever
+o que vai subir ou descer na bolsa". Entregue na versão segura e
+honesta: **ninguém prevê a bolsa**, e o JARVIS nunca promete
+previsão nem recomenda comprar/vender ativo específico (nem day
+trade). Lucas é menor, Conta Kids: investimento é com o responsável,
+e nada aqui movimenta dinheiro.
+
+O que o modo finanças faz de verdade (`Finance.kt`, por voz, painel
+limpo como estava, silêncio enquanto busca, resposta final curta):
+
+- **Conceitos simples**: "o que é dividendo / Selic / CDI / IPCA /
+  Tesouro Selic / LIG / fundo imobiliário / ETF / renda fixa /
+  juros compostos / diversificação / day trade".
+- **Cotação + tendência passada + risco**: "cotação da Petrobras",
+  "tendência do Ibovespa", "risco da Vale", código falado tipo
+  PETR4. Mostra preço, variação de hoje e de 30 dias e quanto
+  oscilou no mês, sempre fechando com "isso é o passado, não
+  previsão". Fontes gratuitas sem chave testadas em 21/12/2026:
+  Yahoo Finance (cotação + série de 1 mês, pode atrasar), brapi.dev
+  de reserva para ação brasileira e Banco Central (SGS) para a
+  Selic ("quanto está a Selic"). Fonte fora do ar = ele diz que não
+  conseguiu, sem inventar número.
+- **Simulação de aportes**: "simula dez reais por mês por doze
+  meses", "simula dez por cento de um Pix de duzentos reais",
+  "quanto rende cem reais na LIG em um ano". A hipótese de taxa é
+  sempre falada (LIG a 85% do CDI de hoje, via Selic do BCB, ou a
+  taxa que ele falar) e fecha com "simulação não é promessa, e o
+  aporte é com o responsável".
+- **Pedido de previsão/recomendação** ("prevê o que vai subir",
+  "devo comprar Petrobras?") recebe a recusa honesta e, se houver
+  ativo no pedido, a cotação/tendência passada dele. A mesma trava
+  entrou no prompt do cérebro do app e do servidor do agente.
+
+Entrega: **`jarvis-v24.apk`** (versionCode 24, mesma chave debug,
+instala por cima da v23). sha256
+`b2eac5badd06897e36c2da6ad9ef51cb14031a5550429099375be723619bfa6d`.
+Testado daqui: comandos locais de finanças (conceitos, recusa de
+previsão, simulações) e as fontes de cotação/Selic respondendo;
+cotação falada e voz só o aparelho confirma.
+
+Teste: instale por cima e fale "JARVIS, cotação da Petrobras" e
+"JARVIS, simula dez reais por mês por doze meses".

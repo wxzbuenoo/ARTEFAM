@@ -1,7 +1,7 @@
 {
-  "versionCode": 23,
-  "versionName": "23.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/2627467637728551/e6pd1nw3jhilfmjdx8kx7fj6/jarvis-v23.apk",
-  "sha256": "521d7b794cf5834a8daa239ed1981f895f75c9c742e5da1bc584f1d63a33b426",
-  "notes": "v23 voz sem cortes entre frases: proxima frase pre-buscada enquanto a atual toca, e se a nuvem falhar no meio o resto sai na voz do aparelho em vez de sumir. Instale jarvis-v23.apk por cima, mesma chave. apkUrl valido ate 23/12/2026 08:31 America/Sao_Paulo."
+  "versionCode": 24,
+  "versionName": "24.0",
+  "apkUrl": "",
+  "sha256": "b2eac5badd06897e36c2da6ad9ef51cb14031a5550429099375be723619bfa6d",
+  "notes": "v24 modo financas seguro: conceitos, cotacao/tendencia passada/risco de ativo e simulacao de aportes (10% do Pix na LIG). Ninguem preve a bolsa: sem previsao e sem recomendar comprar/vender. Instale jarvis-v24.apk por cima, mesma chave."
 }
