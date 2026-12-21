@@ -185,6 +185,21 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     // v13: geração da fala — fala antiga (nuvem atrasada, TTS atrasado)
     // nunca mexe no estado da fala nova nem toca por cima da escuta.
     private val speechGen = AtomicInteger(0)
+
+    // v26 conversa natural: pedaços da fala do senhor são juntados
+    // e ele só responde depois de um silêncio de verdade (1,6s sem
+    // pedaço novo), sem cortar no meio nem atropelar.
+    private var pendingUtterance = ""
+    private val utteranceFlush = Runnable {
+        val full = pendingUtterance.trim()
+        pendingUtterance = ""
+        if (full.isNotBlank() && !speaking) handleCommand(full)
+    }
+    private fun queueUtterance(chunk: String) {
+        pendingUtterance = (pendingUtterance + " " + chunk).trim()
+        main.removeCallbacks(utteranceFlush)
+        main.postDelayed(utteranceFlush, 1_600L)
+    }
     // v13: chamar "JARVIS" cancela a tarefa atual (fala/pensamento) e
     // foca na nova; agentes em segundo plano (timer, pedidos pra Gi)
     // NÃO são mortos. taskGen invalida a resposta anterior em andamento.
@@ -646,7 +661,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.addLog("JARVIS: $text")
             // v14: painel diz quem está falando desde o início.
             JarvisState.voiceName = CloudVoice.labelFor(selected)
-            JarvisState.voiceSource = "nuvem neural (buscando a voz...)"
+            JarvisState.voiceSource = "buscando Antônio neural..."
             updateListenStatus()
             ownSpeechText = text
             bargeErrors = 0
@@ -739,8 +754,10 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 val rest = remaining
                 if (rest != null) {
                     JarvisState.voiceSource = if (spokeAny.get())
-                        "nuvem falhou no meio — resto na voz do aparelho"
-                    else "aparelho (nuvem falhou — voz robótica, verifique a internet)"
+                        "aparelho (nuvem caiu no meio)"
+                    else "aparelho — nuvem falhou" +
+                        if (CloudVoice.lastError.isNotBlank())
+                            " (${CloudVoice.lastError})" else ""
                     JarvisState.addLog("Nuvem não entregou uma frase: resto na voz do aparelho")
                     main.post {
                         if (gen != speechGen.get()) return@post
@@ -1083,11 +1100,11 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             // microfone não funcionava. Pausa no meio da frase continua
             // tolerada pela janela acordada e pelos resultados parciais.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 4000L else if (light) 6000L else 3000L)
+                if (awakeNow) 6000L else if (light) 6000L else 3000L) // v26: não corta a fala dele
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 3000L else if (light) 4500L else 2200L)
+                if (awakeNow) 4500L else if (light) 4500L else 2200L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                if (awakeNow) 6000L else if (light) 8000L else 5000L)
+                if (awakeNow) 9000L else if (light) 8000L else 5000L)
         }
         beepGuard()
         try {
@@ -1699,6 +1716,14 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         if (now <= awakeUntil) {
             JarvisState.partialHeard =
                 texts.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            // v26: parcial novo = ele continua falando; adia a
+            // resposta em vez de cortar no meio da frase.
+            if (pendingUtterance.isNotBlank() &&
+                texts.any { it.isNotBlank() && !containsWakeWord(it) }
+            ) {
+                main.removeCallbacks(utteranceFlush)
+                main.postDelayed(utteranceFlush, 1_600L)
+            }
         } else {
             JarvisState.partialHeard = ""
             JarvisState.hearing = false
@@ -1819,12 +1844,15 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         updateMode()
 
         if (command.isBlank()) {
-            // v20: chamou só o nome = silêncio e escuta aberta (o
-            // painel mostra "Pode falar"). Nada de falar à toa.
+            // v26: chamou só o nome = saudação curta por horário,
+            // com o hábito aprendido quando houver, no máximo uma
+            // vez por período do dia. Sem encher: escuta continua
+            // aberta para ele falar no tempo dele.
             updateMode()
+            greetByHourOnce()
             return
         }
-        handleCommand(command)
+        queueUtterance(command)
     }
 
     private fun handleCommand(rawCommand: String) {
@@ -3235,6 +3263,24 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 )
             }
         }
+    }
+
+    private fun greetByHourOnce() {
+        val cal = Calendar.getInstance()
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val period = when {
+            hour < 6 -> "madrugada"; hour < 12 -> "manha"
+            hour < 18 -> "tarde"; else -> "noite"
+        }
+        val key = "greet_${cal.get(Calendar.DAY_OF_YEAR)}_$period"
+        val p = getSharedPreferences("jarvis", MODE_PRIVATE)
+        if (p.getBoolean(key, false)) return
+        p.edit().putBoolean(key, true).apply()
+        val habit = Evolution.habitSuggestion(this)
+        speak(
+            if (habit != null) "${greeting()}, senhor. $habit"
+            else "${greeting()}, senhor. Pode falar, estou ouvindo."
+        )
     }
 
     private fun greeting(): String {

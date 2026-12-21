@@ -65,16 +65,18 @@ object CloudVoice {
 
     @Volatile var lastSource: String = "ainda não falou nesta sessão"
 
+    /** v26: motivo curto da última falha da nuvem, para o painel
+     *  mostrar POR QUE caiu para o aparelho (antes era chute). */
+    @Volatile var lastError: String = ""
+
     /** v23: áudio + fonte REAL daquela frase, capturados juntos.
      *  Com a pré-busca da próxima frase rodando enquanto a atual
      *  toca, o lastSource global já aponta para a próxima; quem
      *  toca usa a fonte que veio com o arquivo, sem trocar. */
     data class Fetched(val file: File, val source: String)
 
-    fun fetchWithSource(ctx: Context, voiceId: String, text: String): Fetched? {
-        val file = fetch(ctx, voiceId, text) ?: return null
-        return Fetched(file, lastSource)
-    }
+    fun fetchWithSource(ctx: Context, voiceId: String, text: String): Fetched? =
+        fetchInternal(ctx, voiceId, text, countFailure = true)
 
     /** v14: frases comuns pré-baixadas ao ligar o plantão, para a
      *  primeira fala já sair na voz neural (cache), sem robô. */
@@ -87,9 +89,15 @@ object CloudVoice {
     )
 
     fun prefetchCommon(ctx: Context, voiceId: String) {
+        // v26 CAUSA PROVÁVEL DO ROBÔ: o aquecimento antigo disparava
+        // 10 frases x (Edge+Google) a cada plantão, embora TODAS já
+        // estejam embutidas no APK. Isso martelava os serviços
+        // gratuitos, tomava limite/403 e ainda acionava o disjuntor
+        // do Edge por 10 min — a fala de verdade caía no aparelho.
+        // Agora aquece só o cache local das embutidas, zero rede.
         Thread {
             for (phrase in COMMON_PHRASES) {
-                try { fetch(ctx, voiceId, phrase) } catch (_: Exception) { }
+                try { embeddedFile(ctx, phrase) } catch (_: Exception) { }
             }
         }.start()
     }
@@ -102,8 +110,8 @@ object CloudVoice {
     // v13: disjuntor do Edge — falhou seguido, pula por um tempo.
     @Volatile private var edgeFailures = 0
     @Volatile private var edgeBlockedUntil = 0L
-    private const val EDGE_BLOCK_MS = 10 * 60_000L
-    private const val EDGE_FAIL_LIMIT = 2
+    private const val EDGE_BLOCK_MS = 45_000L // v26: era 10 min
+    private const val EDGE_FAIL_LIMIT = 3
 
     // Cookie muid que o cliente Edge real manda (aleatório, sem conta).
     private val muid: String by lazy {
@@ -115,10 +123,15 @@ object CloudVoice {
     private fun cacheFile(ctx: Context, source: String, voiceId: String, text: String): File {
         val dir = File(ctx.cacheDir, "cloudvoice").apply { mkdirs() }
         val hash = MessageDigest.getInstance("SHA-256")
-            .digest("v22jarvis|$source|$voiceId|$text".toByteArray(Charsets.UTF_8))
+            .digest("v26jarvis|$source|$voiceId|${normalize(text)}".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return File(dir, "$hash.mp3")
     }
+
+    /** v26: mesma frase com espaço/pontuação final diferente reusa
+     *  o mesmo áudio em cache, em vez de buscar de novo na nuvem. */
+    private fun normalize(text: String): String =
+        text.trim().replace(Regex("\\s+"), " ").trimEnd('.', '!', '?', ' ')
 
     private fun readCache(file: File): File? =
         if (file.exists() && file.length() > 1000) file else null
@@ -148,7 +161,12 @@ object CloudVoice {
         } catch (_: Exception) { null }
     }
 
-    fun fetch(ctx: Context, voiceId: String, text: String): File? {
+    fun fetch(ctx: Context, voiceId: String, text: String): File? =
+        fetchInternal(ctx, voiceId, text, countFailure = true)?.file
+
+    private fun fetchInternal(
+        ctx: Context, voiceId: String, text: String, countFailure: Boolean
+    ): Fetched? {
         val clean = text.trim()
         if (clean.isEmpty()) return null
         val option = CLOUD_VOICES.firstOrNull { it.id == voiceId }
@@ -157,8 +175,8 @@ object CloudVoice {
         // Cache primeiro (qualquer fonte natural já baixada).
         if (option.edgeVoice != null) {
             readCache(cacheFile(ctx, "edge", option.id, clean))?.let {
-                lastSource = "nuvem neural (cache no aparelho)"
-                return it
+                lastSource = "Antônio neural (cache)"
+                return Fetched(it, lastSource)
             }
         }
         val googleCache = cacheFile(ctx, "google", "cloud:google", clean)
@@ -166,8 +184,8 @@ object CloudVoice {
         // prendia a voz errada). Só frase embutida, que agora é o
         // próprio Antônio neural, fala antes da rede.
         embeddedFile(ctx, clean)?.let {
-            lastSource = "voz JARVIS neural embutida no app"
-            return it
+            lastSource = "Antônio neural (embutida)"
+            return Fetched(it, lastSource)
         }
 
         // v16 CORRIDA: antes o Edge falhava devagar (até 5s por frase)
@@ -182,8 +200,15 @@ object CloudVoice {
         val edgeResult = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
         val googleResult = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
         val edgeThread = if (edgeAllowed) Thread {
-            edgeResult.set(try { edgeTts(option.edgeVoice!!, clean) }
-                catch (_: Exception) { null })
+            // v26: uma segunda tentativa com token novo antes de
+            // desistir do neural (falha passageira não vira robô).
+            var bytes = try { edgeTts(option.edgeVoice!!, clean) }
+                catch (e: Exception) { lastError = "Edge: ${e.javaClass.simpleName}"; null }
+            if (bytes == null) {
+                bytes = try { edgeTts(option.edgeVoice!!, clean) }
+                    catch (e: Exception) { lastError = "Edge: ${e.javaClass.simpleName}"; null }
+            }
+            edgeResult.set(bytes)
         }.apply { isDaemon = true; start() } else null
         val googleThread = Thread {
             googleResult.set(try { googleTts(clean) }
@@ -191,14 +216,15 @@ object CloudVoice {
         }.apply { isDaemon = true; start() }
 
         // Espera curta pelo Edge neural; Google corre em paralelo.
-        edgeThread?.join(3_500L)
+        edgeThread?.join(6_000L) // v26: neural tem prioridade de verdade
         val edgeBytes = edgeResult.get()
         if (edgeBytes != null && edgeBytes.size > 1000 && edgeCache != null) {
             edgeFailures = 0
-            lastSource = "voz JARVIS neural (${option.label.substringBefore(" —")})"
-            return writeCache(edgeCache, edgeBytes)
+            lastError = ""
+            lastSource = "Antônio neural (nuvem)"
+            return writeCache(edgeCache, edgeBytes)?.let { Fetched(it, lastSource) }
         }
-        if (edgeAllowed && edgeThread?.isAlive == false) {
+        if (countFailure && edgeAllowed && edgeThread?.isAlive == false) {
             edgeFailures++
             if (edgeFailures >= EDGE_FAIL_LIMIT) {
                 edgeBlockedUntil = System.currentTimeMillis() + EDGE_BLOCK_MS
@@ -207,22 +233,23 @@ object CloudVoice {
         }
         // Neural falhou: aí sim o cache do Google pode falar.
         readCache(googleCache)?.let {
-            lastSource = "nuvem Google (cache no aparelho)"
-            return it
+            lastSource = "Google natural (cache)"
+            return Fetched(it, lastSource)
         }
         googleThread.join(6_000L)
         val googleBytes = googleResult.get()
         if (googleBytes != null && googleBytes.size > 1000) {
-            lastSource = "nuvem Google (voz natural)"
-            return writeCache(googleCache, googleBytes)
+            lastSource = "Google natural (nuvem)"
+            return writeCache(googleCache, googleBytes)?.let { Fetched(it, lastSource) }
         }
         // Última chance: Edge atrasado ainda pode chegar.
         edgeThread?.join(3_000L)
         val lateEdge = edgeResult.get()
         if (lateEdge != null && lateEdge.size > 1000 && edgeCache != null) {
             edgeFailures = 0
-            lastSource = "voz JARVIS neural (${option.label.substringBefore(" —")})"
-            return writeCache(edgeCache, lateEdge)
+            lastError = ""
+            lastSource = "Antônio neural (nuvem)"
+            return writeCache(edgeCache, lateEdge)?.let { Fetched(it, lastSource) }
         }
         return null
     }
@@ -270,7 +297,10 @@ object CloudVoice {
 
     // ---------- Google Translate TTS (sem chave) ----------
 
-    private fun googleTts(text: String): ByteArray? {
+    private fun googleTts(text: String): ByteArray? =
+        googleTtsClient(text, "tw-ob") ?: googleTtsClient(text, "gtx")
+
+    private fun googleTtsClient(text: String, client: String): ByteArray? {
         // O endpoint aceita ~200 caracteres por vez; frases do JARVIS
         // já vêm curtas, mas corta por segurança nas vírgulas.
         val parts = splitLong(text, 180)
@@ -279,14 +309,17 @@ object CloudVoice {
             val q = URLEncoder.encode(part, "UTF-8")
             val url = URL(
                 "https://translate.google.com/translate_tts" +
-                    "?ie=UTF-8&client=tw-ob&tl=pt-BR&q=$q"
+                    "?ie=UTF-8&client=$client&tl=pt-BR&q=$q"
             )
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 3000
                 readTimeout = 4000
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
             }
-            if (conn.responseCode != 200) return null
+            if (conn.responseCode != 200) {
+                lastError = "Google HTTP ${conn.responseCode}"
+                return null
+            }
             conn.inputStream.use { it.copyTo(out) }
         }
         return out.toByteArray().takeIf { it.size > 1000 }
@@ -408,15 +441,45 @@ object CloudVoice {
             "?Ocp-Apim-Subscription-Key=$EDGE_TOKEN" +
             "&Sec-MS-GEC=${secMsGecV2()}" +
             "&Sec-MS-GEC-Version=2-143.0.3650.75"
-        val plain = java.net.Socket()
-        plain.connect(
-            java.net.InetSocketAddress("api.msedgeservices.com", 443), 4_000
-        )
-        val socket = ((SSLSocketFactory.getDefault() as SSLSocketFactory)
-            .createSocket(plain, "api.msedgeservices.com", 443, true)
-            as javax.net.ssl.SSLSocket)
+        // v26: tenta TODOS os endereços do nome, IPv4 primeiro.
+        // Com VPN (Tailscale ligado) o DNS pode devolver IPv6 sem
+        // rota e o socket antigo morria no timeout sem tentar o
+        // outro endereço — neural nunca chegava.
+        val addresses = try {
+            java.net.InetAddress.getAllByName("api.msedgeservices.com")
+                .sortedBy { if (it is java.net.Inet4Address) 0 else 1 }
+        } catch (e: Exception) {
+            lastError = "DNS Edge: ${e.javaClass.simpleName}"
+            return null
+        }
+        var socket: javax.net.ssl.SSLSocket? = null
+        var lastConnectError = ""
+        for (addr in addresses) {
+            try {
+                val plain = java.net.Socket()
+                plain.connect(java.net.InetSocketAddress(addr, 443), 2_500)
+                val ssl = ((SSLSocketFactory.getDefault() as SSLSocketFactory)
+                    .createSocket(plain, "api.msedgeservices.com", 443, true)
+                    as javax.net.ssl.SSLSocket)
+                ssl.sslParameters = ssl.sslParameters.apply {
+                    serverNames = listOf(
+                        javax.net.ssl.SNIHostName("api.msedgeservices.com")
+                    )
+                    endpointIdentificationAlgorithm = "HTTPS"
+                }
+                ssl.startHandshake()
+                socket = ssl
+                break
+            } catch (e: Exception) {
+                lastConnectError = e.javaClass.simpleName
+            }
+        }
+        if (socket == null) {
+            lastError = "Edge conexão: $lastConnectError"
+            return null
+        }
         socket.soTimeout = 4_000
-        val deadline = System.currentTimeMillis() + 5_000L
+        val deadline = System.currentTimeMillis() + 7_000L
         try {
             val out = socket.outputStream
             val input = DataInputStream(BufferedInputStream(socket.inputStream))
@@ -445,7 +508,11 @@ object CloudVoice {
                 if (header.length > 8192) return null
                 prev = b
             }
-            if (!header.contains("101")) return null
+            if (!header.contains("101")) {
+                lastError = "Edge " + header.lineSequence().firstOrNull()
+                    ?.substringBefore("\r")?.take(40)
+                return null
+            }
 
             val stamp = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT'Z", Locale.US)
                 .apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())

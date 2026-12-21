@@ -71,6 +71,8 @@ class MainActivity : Activity() {
     private lateinit var agentsText: TextView
     private lateinit var agentsLine: TextView
     private lateinit var evolutionLine: TextView
+    private lateinit var voiceLine: TextView
+    private lateinit var voiceWave: VoiceWaveView
     private lateinit var memoryText: TextView
     private lateinit var logText: TextView
     private lateinit var toggleButton: Button
@@ -288,6 +290,14 @@ class MainActivity : Activity() {
         }
         rootLayout.addView(titleText)
 
+        // v26: boca/onda de voz bonita sob o título.
+        voiceWave = VoiceWaveView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(240), dp(44))
+                .apply { topMargin = dp(10); gravity = Gravity.CENTER_HORIZONTAL }
+            contentDescription = "Onda de voz do JARVIS"
+        }
+        rootLayout.addView(voiceWave)
+
         modeText = TextView(this).apply {
             textSize = 14.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -464,6 +474,14 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(6), dp(8), 0)
         }
         rootLayout.addView(evolutionLine)
+        // v26: diagnóstico simples da fonte da voz, uma linha só.
+        voiceLine = TextView(this).apply {
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#9fe8ff"))
+            setPadding(dp(8), dp(4), dp(8), 0)
+        }
+        rootLayout.addView(voiceLine)
         rootLayout.addView(TextView(this).apply {
             text = "É só falar: \"JARVIS, ...\""
             textSize = 12.5f
@@ -1425,6 +1443,9 @@ class MainActivity : Activity() {
         }
         if (modeText.text.toString() != modeLabel) modeText.text = modeLabel
         core.mode = mode
+        voiceWave.mode = if (running) mode else "DESLIGADO"
+        voiceWave.armor = Prefs.armor(this)
+        voiceWave.invalidate()
         core.armor = Prefs.armor(this)
         core.eco = Prefs.eco(this)
         // v19: o núcleo se anima sozinho; sem invalidate forçado aqui.
@@ -1470,6 +1491,10 @@ class MainActivity : Activity() {
         }
         if (evolutionLine.text.toString() != JarvisState.evolutionLine) {
             evolutionLine.text = JarvisState.evolutionLine
+        }
+        val voiceLineText = "Voz: " + JarvisState.voiceSource
+        if (voiceLine.text.toString() != voiceLineText) {
+            voiceLine.text = voiceLineText
         }
         // v19: nada além disso é atualizado — os painéis antigos não
         // aparecem e não gastam processamento da tela principal.

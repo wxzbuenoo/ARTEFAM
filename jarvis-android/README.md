@@ -1003,3 +1003,47 @@ voz só o aparelho confirma.
 
 Teste: instale por cima e fale "JARVIS, o que você aprendeu",
 "JARVIS, evoluir agora" e "JARVIS, manda upgrade pra Gi".
+
+## v26 — voz Antônio de verdade, conversa natural, painel com onda
+
+Lucas testou a v25 com servidor online e a voz ainda saiu robótica,
+o microfone cortava e ele pediu qualidade profissional.
+
+Causas prováveis achadas no código:
+- O aquecimento de frases disparava 10 frases x (Edge+Google) a cada
+  plantão, embora todas já estejam embutidas no APK: martelava os
+  serviços gratuitos, tomava limite/403 e acionava o disjuntor do
+  Edge por 10 min — a fala de verdade caía no TTS do aparelho.
+- O socket do Edge tentava um único endereço; com VPN (Tailscale
+  ligado) o DNS pode devolver IPv6 sem rota e ele morria no timeout.
+- O painel não mostrava a fonte da voz: não dava pra saber quem falou.
+
+Correções:
+- Aquecimento só do cache local das frases embutidas, zero rede.
+- Edge tenta todos os endereços (IPv4 primeiro, SNI + verificação),
+  uma segunda tentativa com token novo, espera de 6s com prioridade
+  do neural, disjuntor de 45s (era 10 min), Google com cliente
+  reserva, cache normalizado e migração que força Antônio neural.
+- Painel limpo com uma linha de diagnóstico: "Voz: Antônio neural
+  (nuvem/cache/embutida)", "Google natural" ou "aparelho — nuvem
+  falhou (motivo)". Sem seletor de voz.
+- Conversa natural: silêncios maiores acordado, pedaços da fala
+  juntados e resposta só depois de 1,6s sem pedaço novo (parcial
+  novo adia), sem cortar nem atropelar; sentinela estrito mantido;
+  silêncio durante o processamento mantido.
+- Painel de entrada com onda de voz ("boca") sob o título, reagindo
+  ao mic e ao estado, fluida e leve.
+- Saudação por horário ao chamar só "JARVIS", uma vez por período,
+  com o hábito aprendido quando houver ("por esse horário o senhor
+  costuma pedir..."), sem encher.
+
+Entrega: **`jarvis-v26.apk`** (versionCode 26, mesma chave debug).
+sha256
+`8c099a9cf4ed87ec381c484ba837b42f7a58801437b247915dee22592f9ddfa9`.
+Testado daqui: compilação completa, assinatura/versão conferidas,
+conteúdo do dex conferido, Google TTS respondendo. Voz, microfone
+e painel só o aparelho confirma.
+
+Teste: instale por cima, abra o painel (onda de voz + linha "Voz:"),
+fale "JARVIS" (saudação), depois "JARVIS, que horas são?" falando
+devagar com pausa no meio e confira a linha "Voz:" no painel.

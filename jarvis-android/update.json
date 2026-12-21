@@ -1,7 +1,7 @@
 {
-  "versionCode": 25,
-  "versionName": "25.0",
-  "apkUrl": "",
-  "sha256": "04953cea15860877e7d9d90d8f1acd89c486e8ab4e12f05a6a3b7a44168f4df2",
-  "notes": "v25 autoevolucao segura: aprende habitos, atalhos, preferencias e correcoes com o uso; propoe upgrades e manda pra Gi pela ponte (Lucas confirma o envio). Nunca reescreve o proprio codigo, nunca muda permissoes, mudanca grande so com o sim dele. Instale jarvis-v25.apk por cima, mesma chave."
+  "versionCode": 26,
+  "versionName": "26.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/30594011876853209/vzlvufxv5svbjlkyc90jcxru/jarvis-v26.apk",
+  "sha256": "8c099a9cf4ed87ec381c484ba837b42f7a58801437b247915dee22592f9ddfa9",
+  "notes": "v26 voz Antonio neural de verdade (sem aquecimento martelando a nuvem, Edge tenta todos os enderecos, diagnostico da fonte da voz no painel), conversa natural sem cortar a fala do senhor, painel com onda de voz e saudacao por horario/habito. Instale jarvis-v26.apk por cima, mesma chave. Link expira 2026-12-23 19:31 America/Sao_Paulo."
 }
