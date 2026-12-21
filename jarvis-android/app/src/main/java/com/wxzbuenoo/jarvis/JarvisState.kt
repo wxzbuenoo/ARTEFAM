@@ -43,6 +43,9 @@ object JarvisState {
     @Volatile var micPermissionOk: Boolean = true
     /** True enquanto o watchdog está tentando religar a escuta. */
     @Volatile var recovering: Boolean = false
+    /** v27: desde quando a escuta está de pé e quantas vezes religou. */
+    @Volatile var listenSince: Long = 0L
+    @Volatile var listenRelights: Int = 0
 
     // ---------- Voz JARVIS natural, sempre ativa (v10) ----------
     /** Nome da voz do TTS escolhida e em uso agora. */
@@ -117,35 +120,53 @@ object JarvisState {
     fun namedAgentsLine(): String =
         namedAgents.joinToString(" · ") { it.name.removePrefix("Agente ") }
     fun namedAgentsSpeech(): String =
-        "Tenho ${namedAgents.size} agentes ativos, senhor: " +
-            namedAgents.joinToString(", ") { it.name } +
-            ". Todos trabalhando comigo ao mesmo tempo."
+        "Tenho ${namedAgents.size} agentes na equipe, senhor: " +
+            namedAgents.joinToString(", ") { it.name } + "."
 
-    // ---------- Agentes / tarefas em paralelo (v13) ----------
-    /** Uma tarefa de um "agente" interno: rodando, concluída ou cancelada. */
+    // ---------- Agentes / tarefas em paralelo (v13, de verdade na v27) ----------
+    /**
+     * Uma tarefa de um agente interno, com estado de verdade:
+     * "na fila" -> "rodando" -> "concluída"/"falhou"/"cancelada".
+     * kind "trabalho" é o que o coordenador v27 roda em paralelo e o
+     * que "cancela os agentes" cancela; "timer" é protocolo/lembrete
+     * e NÃO morre no cancelamento de agentes.
+     */
     data class AgentTask(
         val id: Int, val name: String, var status: String,
-        val startedAt: Long, var endedAt: Long = 0L
+        val startedAt: Long, var endedAt: Long = 0L,
+        val kind: String = "trabalho"
     )
     val agents: MutableList<AgentTask> =
         Collections.synchronizedList(mutableListOf())
     private var nextAgentId = 1
 
     @Synchronized
-    fun startAgent(name: String): Int {
+    fun startAgent(
+        name: String, status: String = "rodando", kind: String = "trabalho"
+    ): Int {
         val id = nextAgentId++
         synchronized(agents) {
-            agents.add(0, AgentTask(id, name, "rodando", System.currentTimeMillis()))
+            agents.add(0, AgentTask(id, name, status, System.currentTimeMillis(), kind = kind))
             // Mantém as recentes; concluídas antigas saem da lista.
-            while (agents.size > 12) agents.removeAt(agents.size - 1)
+            while (agents.size > 16) agents.removeAt(agents.size - 1)
         }
         return id
+    }
+
+    fun setAgentStatus(id: Int, status: String) {
+        synchronized(agents) {
+            agents.firstOrNull { it.id == id }?.let {
+                if (it.status == "na fila" || it.status == "rodando") {
+                    it.status = status
+                }
+            }
+        }
     }
 
     fun finishAgent(id: Int, status: String = "concluída") {
         synchronized(agents) {
             agents.firstOrNull { it.id == id }?.let {
-                if (it.status == "rodando") {
+                if (it.status == "rodando" || it.status == "na fila") {
                     it.status = status
                     it.endedAt = System.currentTimeMillis()
                 }
@@ -155,6 +176,69 @@ object JarvisState {
 
     fun agentsSnapshot(): List<AgentTask> =
         synchronized(agents) { agents.toList() }
+
+    /** Agentes de trabalho rodando agora (verdade, sem inventar). */
+    fun runningWorkAgents(): List<AgentTask> = agentsSnapshot()
+        .filter { it.kind == "trabalho" && it.status == "rodando" }
+
+    fun queuedWorkAgents(): List<AgentTask> = agentsSnapshot()
+        .filter { it.kind == "trabalho" && it.status == "na fila" }
+
+    /** Cancela só o trabalho em fila/rodando. Devolve quantos eram. */
+    fun cancelWorkAgents(): Int {
+        var count = 0
+        synchronized(agents) {
+            agents.forEach {
+                if (it.kind == "trabalho" &&
+                    (it.status == "rodando" || it.status == "na fila")
+                ) {
+                    it.status = "cancelada"
+                    it.endedAt = System.currentTimeMillis()
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
+    /** Uma linha simples pro painel limpo: quantos e quais. */
+    fun agentsLine(): String {
+        val running = runningWorkAgents()
+        val queued = queuedWorkAgents()
+        if (running.isEmpty() && queued.isEmpty()) return ""
+        val names = running.joinToString(" · ") {
+            it.name.substringBefore(":").removePrefix("Agente ")
+        }
+        val base = if (running.size == 1) "1 agente trabalhando: $names"
+            else "${running.size} agentes trabalhando: $names"
+        return if (queued.isEmpty()) base
+            else "$base · ${queued.size} na fila"
+    }
+
+    /** Status falado, só com a verdade do registro. */
+    fun agentsStatusSpeech(): String {
+        val running = runningWorkAgents()
+        val queued = queuedWorkAgents()
+        val recent = agentsSnapshot()
+            .filter { it.kind == "trabalho" && it.endedAt > 0 }
+            .take(3)
+        val parts = mutableListOf<String>()
+        parts.add(
+            if (running.isEmpty()) "Nenhum agente trabalhando agora, senhor"
+            else "${running.size} agente(s) trabalhando agora: " +
+                running.joinToString(", ") { it.name }
+        )
+        if (queued.isNotEmpty()) {
+            parts.add("${queued.size} na fila: " +
+                queued.joinToString(", ") { it.name })
+        }
+        if (recent.isNotEmpty()) {
+            parts.add("últimas: " + recent.joinToString(", ") {
+                "${it.name} (${it.status})"
+            })
+        }
+        return parts.joinToString(". ") + "."
+    }
 
     val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val protocols: MutableList<Protocol> = Collections.synchronizedList(mutableListOf())

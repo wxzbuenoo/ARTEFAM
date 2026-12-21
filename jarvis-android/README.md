@@ -1047,3 +1047,71 @@ e painel só o aparelho confirma.
 Teste: instale por cima, abra o painel (onda de voz + linha "Voz:"),
 fale "JARVIS" (saudação), depois "JARVIS, que horas são?" falando
 devagar com pausa no meio e confira a linha "Voz:" no painel.
+
+## v27 — agentes em paralelo de verdade, escuta que não para, só o reator
+
+Pedido do Lucas (21/12 à noite, vídeo do OpenJarvis + El Gato):
+vários agentes trabalhando ao mesmo tempo pra não sobrecarregar
+um só, escuta sentinela que nunca para, e frente do painel só com
+o reator ARC.
+
+- **Coordenador de verdade** (celular e servidor): pedido composto
+  ("vê o clima, calcula orçamento Artefam 2,20 por 2,52 e me fala
+  uma cotação da Petrobras") quebra em subtarefas, despacha pros
+  especialistas e roda concorrente (pool de 5, fila pro resto,
+  timeout por subtarefa, falha parcial honesta), juntando numa
+  resposta curta só. Funciona pelo celular mesmo com o servidor
+  offline. Frase comum com "e" não quebra.
+- **Status verdadeiro**: "status dos agentes" / "quantos agentes
+  trabalhando" leem o registro real (rodando/fila/concluídas),
+  celular + servidor. Chamar "JARVIS" no meio não cancela os
+  agentes — só interrompe a fala; "cancela os agentes" cancela.
+- **Escuta permanente**: outro app tocando não desliga mais a
+  sentinela (só o nome acorda, vídeo não vira comando); erro/fim
+  de sessão religa sempre, backoff curto com teto de 2s, sem
+  desistir; watchdog não mata sessão saudável; reinício preso é
+  forçado; se o Android matar o serviço, alarme de recuperação +
+  START_STICKY + boot religam (salvo desligamento manual);
+  migração destrava "só no botão"/"só minha voz"/escuta leve.
+  Painel honesto: "Reconectando a escuta" quando cai.
+- **Frente só o reator ARC**, grande, reagindo a ouvindo/
+  pensando/falando pelo brilho. Sem botões, selos, linhas ou
+  textos. Tudo por voz; toque no reator fala, toque longo conecta
+  o servidor. Autorizações do Android só como tela do sistema.
+- **"Que versão você está"** responde a versão real instalada
+  (comando local; antes o cérebro chutou "V6").
+- **"Revisão completa"** (o jarvis doctor): versão, servidor,
+  voz, microfone, escuta de pé há quanto tempo e religadas,
+  agentes, bloqueio da Vivo, palmas e conexões honestas
+  (agenda/e-mail ainda não conectados, WhatsApp só notificações).
+- **Bloqueio da Vivo**: triagem de chamadas recusando em silêncio
+  o que é identificável (nome Vivo/telemarketing ou prefixo
+  0303), nunca contato salvo nem emergência. Por voz: "liga o
+  bloqueio da Vivo", "desliga...", "quantas ligações da Vivo você
+  desligou". Precisa autorizar o papel de triagem uma vez (tela
+  do sistema abre ao ligar por voz). Número comum sem
+  identificação pode passar (0303 é opcional desde ago/2025);
+  Não Me Perturbe é o complemento oficial.
+- **Duas palmas pra acordar**: extra, DESLIGADO por padrão
+  ("liga as palmas" / "desliga as palmas"), limiar alto pra não
+  disparar com barulho da casa. Escuta permanente vem primeiro.
+- **Cérebro local opcional pronto no servidor**
+  (JARVIS_LOCAL_BRAIN_URL/MODEL, Ollama, fallback nuvem), sem
+  instalar modelo pesado no notebook às cegas: confirmar RAM
+  antes; modelo leve viável num i3 é da classe 3–4B quantizado.
+
+Servidor: baixar o zip novo, extrair e rodar o arquivo
+4-TESTAR-E-LIGAR-JARVIS.bat no notebook (ele copia o servidor
+novo e religa; token continua o mesmo, sem digitar nada).
+
+Entrega: **`jarvis-v27.apk`** (versionCode 27, mesma chave debug).
+Testado daqui: compilação completa, lógica de quebra/bloqueio/
+versão em teste JVM, servidor com 11 testes (concorrência real:
+3 subtarefas de 0,6s em 0,67s). Voz, microfone, palmas e
+triagem de chamadas só o aparelho do Lucas confirma.
+
+Teste: instale por cima, deixe 30 min sem falar com a tela
+apagada e chame "JARVIS, que horas são?" sem tocar no celular;
+depois "JARVIS, vê o clima, calcula orçamento Artefam 2,20 por
+2,52 e me fala uma cotação da Petrobras" e "JARVIS, que versão
+você está".

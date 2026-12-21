@@ -1,0 +1,71 @@
+SERVIDOR JARVIS NO NOTEBOOK DA MARCENARIA (Windows)
+====================================================
+O notebook fica ligado na tomada, a tela apaga, e o cérebro do
+JARVIS roda nele. O celular fala com ele pelo Tailscale: rede
+privada sua, HTTPS, sem abrir porta na internet. Tudo grátis.
+Nenhuma senha sua vai para a Gi nem para o GitHub.
+
+PASSO A PASSO (uns 10 minutos, uma vez só)
+------------------------------------------
+1. Baixe o zip e EXTRAIA (botão direito > Extrair tudo).
+   Não rode nada de dentro do zip.
+2. Instale o Tailscale no CELULAR (Play Store) e entre com uma
+   conta sua (Google serve). Deixe ele ligado.
+3. No notebook, dois cliques em 1-INSTALAR-JARVIS.bat.
+   Ele instala Python e Tailscale se faltarem, gera o token só
+   neste notebook, acerta a energia e liga o início automático.
+   Se o Windows pedir permissão, clique em Sim.
+4. Abra o Tailscale no notebook e entre com a MESMA conta do
+   celular.
+5. Dois cliques em 2-MOSTRAR-DADOS-PARA-CELULAR.bat. Ele mostra
+   o endereço https://...ts.net e o token.
+   NÃO mande print disso para ninguém, nem para a Gi.
+6. No app JARVIS: toque longo no núcleo, cole endereço e token,
+   Salvar. Fale: "JARVIS, servidor".
+   Se ele disser que está online, pronto: cérebro no notebook.
+
+TELA APAGADA SEM DORMIR
+-----------------------
+O instalador já deixa assim, NA TOMADA: tela apaga em 2 minutos,
+notebook nunca suspende nem hiberna, fechar a tampa não suspende.
+Cuidados: deixe na tomada, saída de ar livre e, se der, tampa só
+entreaberta (notebook fechado esquenta). Travar a tela (Win+L)
+não para o servidor. Se reiniciar, ele volta sozinho depois que
+você entra na sua conta do Windows (PIN/senha uma vez).
+
+SE NÃO CONECTAR
+---------------
+- Celular mostra erro 502? Rode o arquivo 4 no notebook: ele
+  religa o servidor e mostra ONLINE ou o erro. (O Windows tem um
+  atalho falso de Python da Microsoft Store; o instalador ignora
+  ele e instala o Python de verdade se faltar.)
+- Celular: Tailscale ligado e na mesma conta do notebook?
+- Notebook ligado, na tomada e com internet?
+- Rode o arquivo 2 de novo. Se aparecer link para ativar
+  HTTPS/MagicDNS do Tailscale, abra e ative, depois rode de novo.
+- Sem servidor alcançável, o app usa o cérebro na nuvem sozinho:
+  nada quebra, só perde a memória do notebook naquele momento.
+
+SEGURANÇA, SEM ENROLAÇÃO
+------------------------
+- O servidor escuta só dentro do notebook (127.0.0.1); quem
+  entrega ao celular é o Tailscale, só para aparelhos da sua
+  conta. Nada fica aberto na internet.
+- Sem o token certo, o servidor não responde nada.
+- O token mora em %USERPROFILE%\JARVIS-Servidor\token.txt.
+  Quem usa este notebook consegue ver esse arquivo: trate o
+  notebook como a chave. Para trocar o token: apague token.txt,
+  rode o instalador de novo e atualize o token no app.
+- A memória do JARVIS fica em jarvis_memory.json na mesma pasta,
+  só neste notebook.
+
+ARQUIVOS
+--------
+1-INSTALAR-JARVIS.bat ............ instala e liga tudo
+2-MOSTRAR-DADOS-PARA-CELULAR.bat . endereço + token (só na tela)
+3-PARAR-JARVIS.bat ............... para o servidor agora
+4-TESTAR-E-LIGAR-JARVIS.bat ...... religa e mostra ONLINE ou o erro
+                                     (sem token na tela, pode fotografar)
+detectar-python.ps1 .............. acha o Python de verdade
+jarvis_server.py ................. o cérebro (Python, sem instalar nada)
+iniciar-jarvis.bat / .vbs ........ ligam o servidor escondido

@@ -49,8 +49,10 @@ object Brain {
     // (server/jarvis_server.py), para a rota direta na nuvem responder
     // igual quando o servidor dele não está configurado/alcançável.
     private const val SYSTEM_PROMPT =
-        "Você é o JARVIS, super IA própria do Lucas, com 6 agentes ativos " +
-            "(Voz, Celular, Tarefas, Artefam, Segurança e Gi); nunca diga que tem só um agente. " +
+        "Você é o JARVIS, super IA própria do Lucas, com uma equipe de 6 agentes " +
+            "(Voz, Celular, Tarefas, Artefam, Segurança e Gi) que trabalham em paralelo " +
+            "quando o pedido tem várias partes; nunca diga que tem só um agente e nunca " +
+            "invente agente trabalhando sem o status dizer. " +
             "Skills: memória, tarefas, lembretes, orçamento Artefam, resumo, busca, " +
             "segurança do celular, controle do celular e ponte com a Gi. " +
             "Negócio dele: Artefam Móveis Planejados, móveis sob medida (cozinhas, quartos, " +
@@ -72,6 +74,8 @@ object Brain {
             "confiante, leve ironia britânica quando couber."
 
     private val history = mutableListOf<Pair<String, String>>()
+    // v27: agentes em paralelo chamam o cérebro ao mesmo tempo.
+    private val lock = Any()
 
     @Volatile var lastModel: String = ""
 
@@ -99,29 +103,35 @@ object Brain {
             if (!fromServer.isNullOrBlank()) {
                 val spoken = shorten(fromServer, longAnswer)
                 if (spoken.isNotBlank()) {
-                    history.add("user" to question)
-                    history.add("assistant" to spoken)
-                    while (history.size > 6) history.removeAt(0)
+                    synchronized(lock) {
+                        history.add("user" to question)
+                        history.add("assistant" to spoken)
+                        while (history.size > 6) history.removeAt(0)
+                    }
                     return spoken
                 }
             }
         }
         val now = System.currentTimeMillis()
-        val ordered = MODELS.sortedByDescending { it.id == lastModel }
-            .filter { now - (failedAt[it.id] ?: 0L) > 60_000L }
-            .ifEmpty { MODELS }
+        val ordered = synchronized(lock) {
+            MODELS.sortedByDescending { it.id == lastModel }
+                .filter { now - (failedAt[it.id] ?: 0L) > 60_000L }
+                .ifEmpty { MODELS }
+        }
         for (model in ordered) {
             val answer = tryModel(model, question, facts, context)
             if (answer.isNullOrBlank()) {
-                failedAt[model.id] = System.currentTimeMillis()
+                synchronized(lock) { failedAt[model.id] = System.currentTimeMillis() }
             }
             if (!answer.isNullOrBlank()) {
                 val spoken = shorten(answer, longAnswer)
                 if (spoken.isBlank()) continue
-                lastModel = model.id
-                history.add("user" to question)
-                history.add("assistant" to spoken)
-                while (history.size > 6) history.removeAt(0)
+                synchronized(lock) {
+                    lastModel = model.id
+                    history.add("user" to question)
+                    history.add("assistant" to spoken)
+                    while (history.size > 6) history.removeAt(0)
+                }
                 return spoken
             }
         }
@@ -156,7 +166,8 @@ object Brain {
             if (context.isNotBlank()) system += " Contexto: $context"
             val messages = JSONArray()
             messages.put(JSONObject().put("role", "system").put("content", system))
-            for ((role, content) in history) {
+            val historyCopy = synchronized(lock) { history.toList() }
+            for ((role, content) in historyCopy) {
                 messages.put(JSONObject().put("role", role).put("content", content))
             }
             messages.put(JSONObject().put("role", "user").put("content", question))

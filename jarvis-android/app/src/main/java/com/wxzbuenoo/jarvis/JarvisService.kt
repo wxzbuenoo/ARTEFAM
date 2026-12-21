@@ -1,5 +1,6 @@
 package com.wxzbuenoo.jarvis
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -36,6 +37,10 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -136,7 +141,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // v20: sessão já pronta (ready) sem RMS não é sessão morta —
         // muito motor não manda RMS no silêncio. Só mata rápido quem
         // nunca deu sinal de vida (SESSION_READY_CAP_MS).
-        private const val LISTEN_SILENCE_CAP_MS = 30_000L
+        private const val LISTEN_SILENCE_CAP_MS = 120_000L // v27: sessão pronta sem RMS no silêncio é normal; matar a cada 30s abria buraco na escuta
         // v14: sessão que não deu sinal de vida (ready/RMS/parcial)
         // nesse tempo nasceu morta: mata e religa, sem esperar 75s.
         private const val SESSION_READY_CAP_MS = 6_000L
@@ -171,6 +176,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private var preferOnDevice = true
     private var engineFailures = 0
     private var restartPending = false
+    private var restartScheduledAt = 0L // v27: reinício pendente preso não pode travar a escuta
     private var lastRecognizerEventAt = 0L
     // v14: sinais de vida da sessão atual do reconhecedor.
     private var sessionStartedAt = 0L
@@ -205,6 +211,23 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     // NÃO são mortos. taskGen invalida a resposta anterior em andamento.
     private val taskGen = AtomicInteger(0)
     @Volatile private var foregroundAgentId = 0
+    // v27 agentes REAIS em paralelo: pool com teto (o resto espera
+    // na fila), cancelamento próprio ("cancela os agentes") e
+    // resultado guardado se ele chamar JARVIS no meio — chamar de
+    // novo interrompe a fala e ouve o novo comando, NÃO mata os
+    // agentes trabalhando em segundo plano.
+    private val agentPool = Executors.newFixedThreadPool(Agents.MAX_PARALLEL) { r ->
+        Thread(r, "jarvis-agente").apply { isDaemon = true }
+    }
+    private val agentCancelGen = AtomicInteger(0)
+    private val compoundSeq = AtomicInteger(0)
+    @Volatile private var foregroundCompoundId = 0
+    @Volatile private var pendingAgentReply = ""
+    // v27 duas palmas pra acordar (extra, desligado por padrão):
+    // dois picos fortes seguidos com vale no meio, janela curta.
+    private var lastClapAt = 0L
+    private var clapValleySeen = true
+    private var lastClapWakeAt = 0L
     @Volatile private var ownSpeechText = ""
     private var bargeErrors = 0
     private val timerAgentIds = mutableMapOf<String, Int>()
@@ -305,7 +328,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                         JarvisState.partialHeard = ""
                         updateMode()
                         updateNotification(null)
-                    } else if (!Prefs.buttonOnly(this) && !mediaPaused &&
+                    } else if (!Prefs.buttonOnly(this) &&
                         !speaking && !thinking
                     ) {
                         JarvisState.micStatus = "ok"
@@ -326,7 +349,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 // plantão sozinho, sem falar e sem apertar nada. Se já
                 // está ligado mas surdo, religa a escuta limpa.
                 if (!running) startPlantao(announce = false)
-                else if (!listening && !restartPending && !mediaPaused &&
+                else if (!listening && !restartPending &&
                     !speaking && !thinking && !Prefs.buttonOnly(this)
                 ) forceCleanListen("Abertura do app")
             }
@@ -349,6 +372,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private fun startPlantao(announce: Boolean) {
         Prefs.migrateV20(this) // v20: destrava ajustes de escuta presos
         Prefs.migrateV21(this) // v21: super IA, sem perder memória/tarefas
+        Prefs.migrateV27(this) // v27: escuta permanente, destrava ajustes que param a escuta
         Evolution.refreshState(this) // v25: linha da autoevolução no painel
         running = true
         Prefs.setWasRunning(this, true)
@@ -360,6 +384,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         acquireWakeLock()
         applyBeepSilence()
         JarvisState.mode = "SENTINELA"
+        JarvisState.listenSince = System.currentTimeMillis()
+        JarvisState.listenRelights = 0
+        scheduleReviveAlarm()
         JarvisState.addLog("Plantão ligado")
         registerPlaybackCallback()
         main.removeCallbacks(mediaCheckRunnable)
@@ -406,7 +433,38 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         if (announce && !hasMicPermission()) speak("Preciso da permissão do microfone, senhor. Abra o painel e toque em permitir.")
     }
 
+    /**
+     * v27: rede de segurança da escuta permanente. Se o Android
+     * matar o serviço (bateria/memória), um alarme inexato acorda o
+     * BootReceiver, que religa o plantão — salvo desligamento
+     * manual do Lucas (userOff). Reagendado a cada início.
+     */
+    private fun scheduleReviveAlarm(delayMs: Long = 15 * 60_000L) {
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(this, BootReceiver::class.java)
+                .setAction(BootReceiver.ACTION_REVIVE)
+            val pending = PendingIntent.getBroadcast(
+                this, 27, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                System.currentTimeMillis() + delayMs, pending
+            )
+        } catch (_: Exception) { /* watchdog/START_STICKY continuam */ }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Fechar o app nos recentes não pode matar a escuta.
+        if (!Prefs.userOff(this)) scheduleReviveAlarm(30_000L)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        // v27: se o Android matou o serviço (não foi o Lucas que
+        // desligou), agenda a volta sozinho em 1 minuto.
+        if (!Prefs.userOff(this)) scheduleReviveAlarm(60_000L)
         running = false
         mediaPaused = false
         JarvisState.mediaPlaying = false
@@ -681,7 +739,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     speaking = false
                     JarvisState.addLog("Fala demorou demais: voltando a ouvir")
                     updateMode()
-                    if (running && !mediaPaused) restartListening(450)
+                    if (running) restartListening(450)
                 }
             }, safetyMs)
             Thread {
@@ -842,7 +900,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                         pendingUtterances = 0
                         speaking = false
                         updateMode()
-                        if (running && !mediaPaused) restartListening(450)
+                        if (running) restartListening(450)
                     }
                 }, safetyMs)
             } else {
@@ -850,7 +908,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     if (gen == speechGen.get()) {
                         speaking = false
                         updateMode()
-                        if (running && !mediaPaused) restartListening(450)
+                        if (running) restartListening(450)
                     }
                 }, 800)
             }
@@ -870,7 +928,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         JarvisState.lastReply = result
         JarvisState.addLog("JARVIS: $result")
         if (needsHim) speak(result)
-        else if (running && !mediaPaused) restartListening(350)
+        else if (running) restartListening(350)
     }
 
     private fun onSpeechFinished(utteranceId: String? = null) {
@@ -886,7 +944,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             speaking = false
             ownAudioGraceUntil = System.currentTimeMillis() + OWN_AUDIO_GRACE_MS
             updateMode()
-            if (running && !mediaPaused) restartListening(450)
+            if (running) restartListening(450)
         }
     }
 
@@ -895,7 +953,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.mode = "DESLIGADO"
         } else if (!speaking && !thinking) {
             JarvisState.mode = when {
-                mediaPaused -> "IGNORANDO"
+                mediaPaused -> "SENTINELA" // v27: outro app tocando não desliga a sentinela
                 System.currentTimeMillis() <= awakeUntil -> "ACORDADO"
                 Prefs.buttonOnly(this) -> "BOTAO"
                 else -> "SENTINELA"
@@ -910,7 +968,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         JarvisState.listenStatus = when {
             !running -> "Desligado"
             !JarvisState.micPermissionOk -> "Microfone sem permissão"
-            mediaPaused -> "Pausado porque outro app toca"
+            mediaPaused && listening && sessionReady ->
+                "Ouvindo (outro app tocando, só JARVIS acorda)"
+            mediaPaused -> "Reconectando a escuta"
             speaking -> "Falando"
             thinking -> "Pensando"
             Prefs.buttonOnly(this) &&
@@ -919,10 +979,10 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             listening && sessionReady -> if (System.currentTimeMillis() <= awakeUntil)
                 "Ouvindo o senhor" else "Ouvindo (esperando chamar JARVIS)"
             listening -> "Ligando o microfone"
-            else -> "Reiniciando escuta"
+            else -> "Reconectando a escuta"
         }
         JarvisState.recovering =
-            running && JarvisState.listenStatus == "Reiniciando escuta"
+            running && JarvisState.listenStatus == "Reconectando a escuta"
     }
 
     // ---------- v5: não escutar outros aplicativos ----------
@@ -976,16 +1036,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     private fun checkOtherAppAudio() {
         if (!running) return
-        // v13: teto da pausa — nunca ficar preso pausado. Passou do
-        // teto, retoma a escuta; se outro app ainda estiver tocando de
-        // verdade, a próxima verificação pausa de novo em <1s.
-        if (mediaPaused && mediaPausedSince > 0 &&
-            System.currentTimeMillis() - mediaPausedSince >= MEDIA_PAUSE_CAP_MS
-        ) {
-            JarvisState.addLog("Pausa por outro app atingiu o teto: retomando a escuta")
-            resumeFromMediaPause()
-            return
-        }
+        // v27: outro app tocando NÃO desliga a escuta. A sentinela
+        // continua ouvindo só o nome "JARVIS" (ambiente/vídeo é
+        // descartado) e volta ao normal sozinha quando o som para.
         if (otherAppPlaying()) {
             mediaQuietSince = 0L
             if (!mediaPaused) pauseForOtherApp()
@@ -1012,12 +1065,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         JarvisState.hearing = false
         JarvisState.partialHeard = ""
         JarvisState.micLevel = 0f
-        JarvisState.micStatus = "pausado (outro app tocando)"
-        stopListening()
+        JarvisState.micStatus = "ok"
+        // v27: NÃO para a escuta — só fecha a janela acordada pra
+        // fala do vídeo não virar comando. Sentinela segue viva.
+        if (!listening && !restartPending) restartListening(300)
         updateMode()
         updateListenStatus()
-        updateNotification("Outro app tocando — escuta pausada, senhor.")
-        JarvisState.addLog("Outro app tocando: escuta pausada")
+        JarvisState.addLog("Outro app tocando: sentinela continua, só o nome acorda")
     }
 
     private fun resumeFromMediaPause() {
@@ -1030,15 +1084,15 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         updateMode()
         updateListenStatus()
         updateNotification(null)
-        JarvisState.addLog("Som parou: escuta retomada")
-        if (running && !speaking && !thinking) restartListening(500)
+        JarvisState.addLog("Som parou: escuta normal de volta")
+        if (running && !listening && !restartPending) restartListening(300)
     }
 
     // ---------- Escuta contínua ----------
 
     private fun startListening() {
         restartPending = false
-        if (!running || listening || mediaPaused) {
+        if (!running || listening) {
             updateListenStatus()
             return
         }
@@ -1066,7 +1120,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.micStatus = "reconhecedor indisponível"
             JarvisState.lastError = "Reconhecedor de voz indisponível neste aparelho agora."
             updateListenStatus()
-            restartListening(2_500)
+            restartListening(1_500)
             return
         }
         if (recognizer == null) {
@@ -1163,7 +1217,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                             else "Sem pt-BR no aparelho: usando reconhecedor padrão"
                         )
                         if (!onDevicePtOk && usingOnDevice && running &&
-                            !mediaPaused && !speaking && !thinking
+                            !speaking && !thinking
                         ) {
                             preferOnDevice = false
                             recreateRecognizer()
@@ -1174,7 +1228,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                         onDevicePtChecked = true
                         onDevicePtOk = false
                         try { rec.destroy() } catch (_: Exception) { }
-                        if (usingOnDevice && running && !mediaPaused &&
+                        if (usingOnDevice && running &&
                             !speaking && !thinking
                         ) {
                             preferOnDevice = false
@@ -1250,11 +1304,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             if (left > 0) main.postDelayed(buttonWindowRunnable, left + 500)
             if (left <= 0) return
         }
-        if (running && !mediaPaused) {
+        if (running) {
             restartPending = true
-            JarvisState.listenStatus = "Reiniciando escuta"
+            restartScheduledAt = System.currentTimeMillis()
+            JarvisState.listenRelights++
+            JarvisState.listenStatus = "Reconectando a escuta"
             JarvisState.recovering = true
-            main.postDelayed(restartRunnable, delayMs)
+            main.postDelayed(restartRunnable, delayMs.coerceAtMost(2_000L))
         }
         // Se algum estado bloqueou o agendamento, o watchdog (v13)
         // percebe e religa sozinho — nada fica morto em silêncio.
@@ -1262,7 +1318,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     /** Escuta durante fala/pensamento só para ouvir o chamado "JARVIS". */
     private fun startBargeInListening() {
-        if (!running || mediaPaused || listening || restartPending) return
+        if (!running || listening || restartPending) return
         if (!hasMicPermission()) return
         restartListening(350)
     }
@@ -1295,11 +1351,16 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.finishAgent(foregroundAgentId, "cancelada")
             foregroundAgentId = 0
         }
+        // v27: agentes em segundo plano NÃO são cancelados pelo
+        // chamado; só a fala/pensamento de primeiro plano para e a
+        // escuta abre pro novo comando. O resultado dos agentes é
+        // entregue quando a conversa liberar (pendingAgentReply).
+        foregroundCompoundId = 0
         awakeUntil = System.currentTimeMillis() + AWAKE_WINDOW_MS
         awakeHardCap = awakeUntil + AWAKE_HARD_EXTRA_MS
         JarvisState.addLog("Interrompido pelo chamado: focando no novo comando")
         updateMode()
-        if (openListen && running && !mediaPaused) {
+        if (openListen && running) {
             listening = false
             try { recognizer?.cancel() } catch (_: Exception) { }
             restartListening(250)
@@ -1456,7 +1517,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.micStatus = "ok"
             JarvisState.addLog("Permissão de microfone concedida: retomando a escuta")
             updateNotification(null)
-            if (!speaking && !thinking && !mediaPaused) restartListening(300)
+            if (!speaking && !thinking) restartListening(300)
         }
         // Fala presa (nuvem/TTS travado): encerra e volta a ouvir.
         if (speaking && speakingSince > 0 && now - speakingSince > 120_000L) {
@@ -1471,16 +1532,11 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             thinking = false
             JarvisState.addLog("Watchdog: pensamento preso encerrado")
         }
-        // Pausa de mídia presa: teto também aqui (retomada garantida).
-        if (mediaPaused && mediaPausedSince > 0 &&
-            now - mediaPausedSince >= MEDIA_PAUSE_CAP_MS
-        ) {
-            JarvisState.addLog("Watchdog: pausa por outro app no teto, retomando")
-            resumeFromMediaPause()
-        }
-        val shouldListen = !mediaPaused &&
-            !(Prefs.buttonOnly(this) && now > awakeUntil && !speaking && !thinking) &&
-            !((speaking || thinking) && bargeErrors >= 8)
+        // v27: plantão ligado = escuta sempre. Outro app tocando,
+        // fala/pensamento e erros seguidos NUNCA são motivo pra
+        // desistir de ouvir; só o modo botão fora da janela para.
+        val shouldListen =
+            !(Prefs.buttonOnly(this) && now > awakeUntil && !speaking && !thinking)
         if (!shouldListen) {
             watchdogAttempts = 0
             if (!speaking && !thinking) updateMode() else updateListenStatus()
@@ -1511,9 +1567,16 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             restartListening(300)
             return
         }
-        if (!listening && !restartPending) {
+        if (!listening && restartPending &&
+            now - restartScheduledAt > 4_000L
+        ) {
+            // Reinício agendado que nunca rodou: força agora.
+            JarvisState.addLog("Watchdog: reinício preso, forçando a escuta")
+            restartPending = false
+            startListening()
+        } else if (!listening && !restartPending) {
             watchdogAttempts++
-            val backoff = minOf(600L * watchdogAttempts, 8_000L)
+            val backoff = minOf(400L * watchdogAttempts, 2_000L)
             JarvisState.addLog("Watchdog: escuta parada, religando (tentativa $watchdogAttempts)")
             updateListenStatus()
             restartListening(backoff)
@@ -1571,6 +1634,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         lastRecognizerEventAt = System.currentTimeMillis()
         sessionReady = true
         deadSessions = 0
+        detectClaps(rmsdB)
         // Sentinela estrito: nível do mic só aparece depois do chamado.
         if (System.currentTimeMillis() > awakeUntil && !speaking) {
             JarvisState.micLevel = 0f
@@ -1597,16 +1661,12 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         JarvisState.partialHeard = ""
         val text = recognizerErrorText(error)
         if (text.isNotBlank()) JarvisState.lastError = text
-        if (mediaPaused) {
-            updateListenStatus()
-            return
-        }
         if (speaking || thinking) {
-            // Escuta de interrupção caiu (eco/ruído): religa com
-            // backoff, com teto para não ficar em loop durante a fala.
-            // O watchdog e o fim da fala garantem a escuta normal.
+            // Escuta de interrupção caiu (eco/ruído/mídia): religa
+            // sempre, sem teto de tentativas — desistir aqui era
+            // uma das rotas de "ele para toda hora" (v27).
             bargeErrors++
-            if (bargeErrors < 12) restartListening(700)
+            restartListening(minOf(500L + bargeErrors * 100L, 2_000L))
             updateListenStatus()
             return
         }
@@ -1683,7 +1743,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     override fun onPartialResults(partialResults: Bundle?) {
         lastRecognizerEventAt = System.currentTimeMillis()
-        if (mediaPaused) return
+        // v27: com outro app tocando, parcial só serve pra acordar
+        // pelo nome; o resto é descartado pelo sentinela abaixo.
         if (speaking || thinking) {
             val texts = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -1736,7 +1797,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         listening = false
         JarvisState.hearing = false
         JarvisState.partialHeard = ""
-        if (mediaPaused) return
+        // v27: resultado com outro app tocando não mata a sessão:
+        // sem o nome, é ambiente e a escuta religa no fim.
         if (speaking || thinking) {
             val texts = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -1777,7 +1839,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             if (scores != null && idx in scores.indices) scores[idx] else -1f
         } catch (_: Exception) { -1f }
         if (heard != null) handleHeard(heard)
-        if (running && !speaking && !thinking && !mediaPaused) restartListening(250)
+        if (running && !speaking && !thinking) restartListening(250)
     }
 
     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -1931,6 +1993,86 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val now = System.currentTimeMillis()
         if (now > awakeUntil) awakeHardCap = now + AWAKE_WINDOW_MS + AWAKE_HARD_EXTRA_MS
         awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
+        // v27: agentes em paralelo, revisão completa e palmas.
+        if (command.contains("cancela") && command.contains("agentes")) {
+            cancelWorkAgents()
+            return
+        }
+        if (command.contains("liga as palmas") ||
+            command.contains("acordar com palmas") ||
+            command.contains("palmas pra acordar")
+        ) {
+            Prefs.setClapWake(this, true)
+            speak("Palmas ligadas, senhor. Duas palmas fortes me acordam, além do nome.")
+            return
+        }
+        if (command.contains("desliga as palmas") ||
+            command.contains("sem palmas")
+        ) {
+            Prefs.setClapWake(this, false)
+            speak("Palmas desligadas, senhor. Só pelo nome.")
+            return
+        }
+        if (command.contains("escuta sempre ligada") ||
+            command.contains("bateria sem restricao") ||
+            command.contains("nao mata a escuta")
+        ) {
+            openPanelRequest("battery")
+            speak("Autorize na tela que abriu, senhor, pra bateria não matar minha escuta.")
+            return
+        }
+        if (command.contains("autorizar notificacoes") ||
+            command.contains("autoriza as notificacoes")
+        ) {
+            openPanelRequest("notify")
+            speak("Autorize o acesso a notificações na tela que abriu, senhor.")
+            return
+        }
+        if (command.contains("desliga o plantao") ||
+            command.contains("desligar o plantao")
+        ) {
+            speak("Plantão desligado, senhor.")
+            main.postDelayed({
+                Prefs.setWasRunning(this, false)
+                Prefs.setUserOff(this, true)
+                stopSelf()
+            }, 1_800)
+            return
+        }
+        if (command.contains("bloqueio da vivo") ||
+            command.contains("bloquear a vivo") ||
+            command.contains("ligacoes da vivo") ||
+            command.contains("ligacao da vivo")
+        ) {
+            vivoBlockCommand(command)
+            return
+        }
+        if (command.contains("revisao completa") ||
+            command.contains("jarvis doctor") ||
+            command.contains("revisao do jarvis") ||
+            command.contains("diagnostico completo")
+        ) {
+            revisaoCompleta()
+            return
+        }
+        if (command.contains("status dos agentes") ||
+            command.contains("quantos agentes trabalhando") ||
+            command.contains("agentes trabalhando")
+        ) {
+            agentsStatusCommand()
+            return
+        }
+        // Pedido com várias partes: coordenador quebra e roda os
+        // especialistas ao mesmo tempo (celular e/ou servidor).
+        if (Agents.isVersionQuestion(command)) {
+            speak("Estamos na versão ${installedVersion()}, senhor.")
+            return
+        }
+        val subtasks = Agents.split(command)
+        if (subtasks.size >= 2) {
+            runCompound(subtasks)
+            return
+        }
         when {
             // v25 autoevolução segura: aprende solo, propõe, e só
             // aplica mudança grande com o sim dele (Evolution.kt).
@@ -2217,13 +2359,14 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 command.contains("quais agentes") ||
                 command.contains("seus agentes") ||
                 command == "agentes" -> {
-                val runningTasks = JarvisState.agentsSnapshot()
-                    .count { it.status == "rodando" }
+                val runningNow = JarvisState.runningWorkAgents()
                 speak(
                     JarvisState.namedAgentsSpeech() +
-                        if (runningTasks > 0)
-                            " Agora mesmo, $runningTasks tarefa(s) rodando."
-                        else " Nenhuma tarefa rodando neste instante."
+                        if (runningNow.isNotEmpty())
+                            " Agora, ${runningNow.size} trabalhando: " +
+                                runningNow.joinToString(", ") { it.name } + "."
+                        else " Nenhum trabalhando neste instante, senhor. " +
+                            "Pedido com várias partes roda em paralelo."
                 )
             }
             command.contains("servidor") -> {
@@ -2239,7 +2382,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 }
             }
             command.contains("comandos") || command == "ajuda" ->
-                speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. Finanças — cotação e tendência passada de um ativo, conceitos e simulação de aportes, sem prever a bolsa. Evolução — aprendo seus hábitos sozinho: o que você aprendeu, evoluir agora, manda upgrade pra Gi, desliga a evolução. E também: verifica vírus, quantos agentes, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.", long = true)
+                speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. Finanças — cotação e tendência passada de um ativo, conceitos e simulação de aportes, sem prever a bolsa. Evolução — aprendo seus hábitos sozinho: o que você aprendeu, evoluir agora, manda upgrade pra Gi, desliga a evolução. E também: verifica vírus, status dos agentes, cancela os agentes, revisão completa, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.", long = true)
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -2333,6 +2476,352 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 command.contains("me lembra em") || command.contains("lembrete em") ->
                 handleTimer(command)
             else -> askBrain(command)
+        }
+    }
+
+
+    // ---------- Agentes em paralelo, revisão e palmas (v27) ----------
+
+    /**
+     * Duas palmas fortes seguidas acordam (extra, além do nome).
+     * Desligado por padrão (Prefs.clapWake): limiar alto, vale de
+     * silêncio entre os picos e janela curta, pra barulho da casa
+     * não disparar à toa. Só no plantão, sem falar/pensar, sem
+     * outro app tocando. Só o aparelho do Lucas confirma se pega.
+     */
+    private fun detectClaps(rmsdB: Float) {
+        if (!Prefs.clapWake(this) || !running || speaking || thinking ||
+            mediaPaused
+        ) return
+        val now = System.currentTimeMillis()
+        if (now <= awakeUntil) return // já acordado: palmas não fazem nada
+        if (rmsdB < 3f) { clapValleySeen = true; return }
+        if (rmsdB < 8.5f || !clapValleySeen) return
+        clapValleySeen = false
+        val sinceLast = now - lastClapAt
+        lastClapAt = now
+        if (sinceLast in 220..950 && now - lastClapWakeAt > 5_000) {
+            lastClapWakeAt = now
+            lastClapAt = 0L
+            awakeUntil = now + AWAKE_WINDOW_MS
+            awakeHardCap = awakeUntil + AWAKE_HARD_EXTRA_MS
+            JarvisState.addLog("Acordado por duas palmas")
+            updateMode()
+            greetByHourOnce()
+            restartListening(250)
+        }
+    }
+
+    /** "Cancela os agentes": para fila e trabalho, timers ficam. */
+    private fun cancelWorkAgents() {
+        agentCancelGen.incrementAndGet()
+        val count = JarvisState.cancelWorkAgents()
+        pendingAgentReply = ""
+        foregroundCompoundId = 0
+        thinking = false
+        thread(name = "jarvis-cancela-agentes") {
+            AgentServer.cancelServerAgents(this)
+        }
+        speak(
+            if (count > 0) "Agentes cancelados, senhor. Eram $count trabalhando ou na fila."
+            else "Nenhum agente trabalhando pra cancelar, senhor."
+        )
+    }
+
+    /** Status dos agentes: verdade do celular + do servidor, se der. */
+    private fun agentsStatusCommand() {
+        val local = JarvisState.agentsStatusSpeech()
+        if (!AgentServer.configured(this)) {
+            speak(local, long = true)
+            return
+        }
+        thread(name = "jarvis-status-agentes") {
+            val server = AgentServer.serverAgents(this)
+            val extra = when {
+                server == null -> " Servidor não respondeu agora."
+                server.isEmpty() -> " No servidor, nenhum trabalhando."
+                else -> " No servidor, ${server.size} trabalhando: " +
+                    server.joinToString(", ") + "."
+            }
+            speak(local + extra, long = true)
+        }
+    }
+
+    /** v27: bloqueio da Vivo por voz, com a verdade do papel. */
+    private fun vivoBlockCommand(command: String) {
+        when {
+            command.contains("desliga") || command.contains("tira") -> {
+                Prefs.setVivoBlock(this, false)
+                speak("Bloqueio da Vivo desligado, senhor.")
+            }
+            command.contains("quantas") || command.contains("quantos") -> {
+                val count = Prefs.vivoBlockedCount(this)
+                val last = Prefs.vivoBlockedLastAt(this)
+                val lastText = if (last > 0) " Última em " +
+                    SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
+                        .format(Date(last)) +
+                    " (${Prefs.vivoBlockedLastLabel(this)})."
+                else ""
+                speak(
+                    "Desliguei $count ligação(ões) da Vivo ou telemarketing, senhor.$lastText",
+                    long = true
+                )
+            }
+            else -> {
+                Prefs.setVivoBlock(this, true)
+                speak(
+                    if (hasCallScreeningRole())
+                        "Bloqueio da Vivo ligado, senhor. Recuso em silêncio antes de tocar."
+                    else {
+                        openPanelRequest("vivo")
+                        "Bloqueio da Vivo ligado, senhor. Autorize a triagem " +
+                            "de chamadas na tela que abriu; sem isso o " +
+                            "Android não me deixa recusar."
+                    }
+                )
+            }
+        }
+    }
+
+    /** Versão real instalada (PackageInfo), sem chute do cérebro. */
+    private fun installedVersion(): String = try {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        "${info.versionName} (código ${info.longVersionCode})"
+    } catch (_: Exception) {
+        "desconhecida"
+    }
+
+    /** Abre o painel só pra disparar a tela de autorização do
+     *  sistema (frente continua só o reator, sem botão). */
+    private fun openPanelRequest(kind: String) {
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_REQUEST, kind)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+            )
+        } catch (_: Exception) { }
+    }
+
+    private fun hasCallScreeningRole(): Boolean {
+        return try {
+            val rm = getSystemService(android.app.role.RoleManager::class.java)
+            rm?.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * "Revisão completa" — o nosso jarvis doctor: servidor, voz,
+     * microfone/plantão, agentes e conexões, tudo honesto e curto.
+     * Agenda/e-mail/WhatsApp ainda não conectados: fala que falta
+     * conectar, nunca finge acesso.
+     */
+    private fun revisaoCompleta() {
+        thread(name = "jarvis-revisao") {
+            val serverPart = when {
+                !AgentServer.configured(this) ->
+                    "servidor ainda não conectado, cérebro na nuvem ativo"
+                AgentServer.health(this) -> "servidor do notebook online"
+                else -> "servidor não respondeu, cérebro na nuvem assumiu"
+            }
+            val micPart = when {
+                !hasMicPermission() -> "microfone sem permissão"
+                running -> "plantão ouvindo (${JarvisState.listenStatus.lowercase(Locale("pt", "BR"))})"
+                else -> "plantão desligado"
+            }
+            val runningAgents = JarvisState.runningWorkAgents().size
+            val agentsPart = if (runningAgents > 0)
+                "$runningAgents agente(s) trabalhando agora"
+            else "nenhum agente trabalhando agora"
+            val whatsPart = if (PhoneControl.notificationAccessGranted(this))
+                "WhatsApp só pelos avisos de notificação"
+            else "WhatsApp sem acesso"
+            val clapPart = if (Prefs.clapWake(this)) "palmas ligadas"
+                else "palmas desligadas"
+            val upMin = if (JarvisState.listenSince > 0)
+                (System.currentTimeMillis() - JarvisState.listenSince) / 60_000L
+            else 0L
+            val vivoPart = when {
+                !Prefs.vivoBlock(this) -> "bloqueio da Vivo desligado"
+                !hasCallScreeningRole() ->
+                    "bloqueio da Vivo esperando autorização no painel"
+                else -> "bloqueio da Vivo ativo, " +
+                    "${Prefs.vivoBlockedCount(this)} ligação(ões) recusada(s)"
+            }
+            val listenPart = "escuta de pé há $upMin minuto(s), " +
+                "religou ${JarvisState.listenRelights} vez(es) sozinha"
+            speak(
+                "Revisão completa da versão ${installedVersion()}, senhor: $serverPart; voz ${JarvisState.voiceSource}; " +
+                    "$micPart; $listenPart; $agentsPart; $vivoPart; $clapPart. " +
+                    "Agenda e e-mail ainda não conectados, falta conectar. $whatsPart.",
+                long = true
+            )
+        }
+    }
+
+    /**
+     * Coordenador v27: subtarefas dos especialistas rodam AO MESMO
+     * TEMPO no pool (teto Agents.MAX_PARALLEL, resto na fila), cada
+     * uma com timeout; o que falhar vira falha curta e as outras
+     * entregam. Uma resposta final só, sem narrar o processo.
+     * Chamar "JARVIS" no meio não cancela: o resultado espera a
+     * conversa liberar. Só "cancela os agentes" para o trabalho.
+     */
+    private fun runCompound(subtasks: List<Agents.Subtask>) {
+        val compoundId = compoundSeq.incrementAndGet()
+        val cancelGen = agentCancelGen.get()
+        foregroundCompoundId = compoundId
+        thinking = true
+        thinkingSince = System.currentTimeMillis()
+        JarvisState.mode = "PENSANDO"
+        updateListenStatus()
+        startBargeInListening()
+        val ids = subtasks.map {
+            JarvisState.startAgent("${it.agent}: ${it.label}", status = "na fila")
+        }
+        JarvisState.addLog(
+            "Pedido composto: ${subtasks.size} agentes em paralelo (" +
+                subtasks.joinToString(", ") { it.label } + ")"
+        )
+        thread(name = "jarvis-coordenador") {
+            val futures = subtasks.mapIndexed { index, subtask ->
+                agentPool.submit(Callable {
+                    if (cancelGen != agentCancelGen.get()) {
+                        JarvisState.finishAgent(ids[index], "cancelada")
+                        return@Callable null
+                    }
+                    JarvisState.setAgentStatus(ids[index], "rodando")
+                    try {
+                        val result = subtaskText(subtask)
+                        JarvisState.finishAgent(ids[index], "concluída")
+                        result
+                    } catch (_: Exception) {
+                        JarvisState.finishAgent(ids[index], "falhou")
+                        "${subtask.label} não consegui agora"
+                    }
+                })
+            }
+            val deadline = System.currentTimeMillis() + Agents.SUBTASK_TIMEOUT_MS
+            val parts = futures.mapIndexed { index, future ->
+                val remaining = deadline - System.currentTimeMillis()
+                try {
+                    if (remaining <= 0) throw TimeoutException()
+                    future.get(remaining, TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    future.cancel(true)
+                    JarvisState.finishAgent(ids[index], "falhou")
+                    "${subtasks[index].label} demorou demais"
+                } catch (_: Exception) {
+                    JarvisState.finishAgent(ids[index], "falhou")
+                    "${subtasks[index].label} não consegui agora"
+                }
+            }
+            if (cancelGen != agentCancelGen.get()) return@thread
+            val reply = Agents.joinResults(parts.filterNotNull())
+            main.post {
+                if (foregroundCompoundId == compoundId) {
+                    foregroundCompoundId = 0
+                    thinking = false
+                }
+                if (speaking || thinking) {
+                    // Ele chamou no meio e está em outro comando:
+                    // agentes terminaram, resultado espera liberar.
+                    pendingAgentReply = reply
+                    schedulePendingAgentReply()
+                } else {
+                    speak(reply, long = true)
+                }
+            }
+        }
+    }
+
+    private fun schedulePendingAgentReply() {
+        main.postDelayed({
+            if (pendingAgentReply.isBlank()) return@postDelayed
+            if (speaking || thinking) {
+                schedulePendingAgentReply()
+            } else {
+                val reply = pendingAgentReply
+                pendingAgentReply = ""
+                speak(reply, long = true)
+            }
+        }, 2_500)
+    }
+
+    /** Executa uma subtarefa e devolve o texto curto dela. */
+    private fun subtaskText(subtask: Agents.Subtask): String {
+        val command = subtask.command
+        return when (subtask.kind) {
+            Agents.Kind.CLIMA ->
+                fetchWeather() ?: "clima não consegui ler agora"
+            Agents.Kind.ARTEFAM -> {
+                val parsed = ArtefamQuotes.parseMeasures(command)
+                if (parsed == null) {
+                    "orçamento Artefam faltaram as medidas"
+                } else {
+                    val (w, h, rest) = parsed
+                    val area = w * h
+                    val price = rest.firstOrNull { it > 0 }
+                        ?: ArtefamQuotes.pricePerM2(this)
+                    if (price > 0) {
+                        "orçamento Artefam ${ArtefamQuotes.measure(w)} por " +
+                            "${ArtefamQuotes.measure(h)}: ${ArtefamQuotes.measure(area)} " +
+                            "metros quadrados, cerca de ${ArtefamQuotes.money(area * price)}"
+                    } else {
+                        "orçamento Artefam ${ArtefamQuotes.measure(w)} por " +
+                            "${ArtefamQuotes.measure(h)}: ${ArtefamQuotes.measure(area)} " +
+                            "metros quadrados, falta o preço do metro"
+                    }
+                }
+            }
+            Agents.Kind.FINANCAS -> Finance.answer(command)
+            Agents.Kind.TAREFAS -> {
+                val open = GiFunctions.openTasks(this)
+                if (open.isEmpty()) "nenhuma tarefa aberta"
+                else "tarefas: " + open.take(4).joinToString("; ") {
+                    it.text + GiFunctions.dueText(it)
+                }
+            }
+            Agents.Kind.RESUMO -> {
+                val hora = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date())
+                val parts = mutableListOf("são $hora")
+                fetchWeather()?.let { parts.add(it.removeSuffix(".")) }
+                val today = GiFunctions.todayTasks(this)
+                parts.add(
+                    if (today.isEmpty()) "nenhuma tarefa para hoje"
+                    else "tarefas de hoje: " + today.take(3).joinToString("; ") { it.text }
+                )
+                parts.joinToString(", ")
+            }
+            Agents.Kind.BATERIA -> {
+                val level = batteryLevel()
+                if (level >= 0) "bateria em $level%" else "bateria não consegui ler"
+            }
+            Agents.Kind.HORAS -> "são " +
+                SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date())
+            Agents.Kind.DATA -> "hoje é " +
+                SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(Date())
+            Agents.Kind.MEMORIA -> {
+                val facts = Prefs.facts(this)
+                if (facts.isEmpty()) "nada guardado na memória ainda"
+                else "lembro de: " + facts.takeLast(4).joinToString("; ")
+            }
+            Agents.Kind.SEGURANCA ->
+                SecurityCheck.scan(this)?.spoken ?: "segurança não consegui verificar agora"
+            Agents.Kind.BUSCA, Agents.Kind.PERGUNTA -> {
+                val question = command
+                    .removePrefix("pesquisa ").removePrefix("busca ")
+                    .removePrefix("procura ").trim()
+                val ctx = "hora " +
+                    SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date())
+                Brain.ask(question, Prefs.facts(this), ctx, appContext = this)
+                    ?: "essa parte não consegui responder agora"
+            }
         }
     }
 
@@ -3545,7 +4034,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val level = batteryLevel()
         val mic = if (SpeechRecognizer.isRecognitionAvailable(this)) "microfone ok (${JarvisState.micEngine})" else "microfone indisponível"
         val bateria = if (level >= 0) "bateria $level%" else "bateria ilegível"
-        val midia = if (mediaPaused) ", escuta pausada por outro aplicativo" else ""
+        val midia = if (mediaPaused) ", outro app tocando e a sentinela continua ouvindo" else ""
         speak("Diagnóstico concluído: $mic, cérebro online, $bateria$midia, voz natural sempre ativa (${JarvisState.voiceName}), $recognizerRestarts reinícios de escuta, senhor.", long = true)
     }
 
@@ -3638,7 +4127,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         timerAgentIds.remove(protocolLabel)?.let {
             JarvisState.finishAgent(it, "cancelada")
         }
-        timerAgentIds[protocolLabel] = JarvisState.startAgent(protocolLabel)
+        timerAgentIds[protocolLabel] = JarvisState.startAgent(protocolLabel, kind = "timer")
         timerRunnables[protocolLabel] = runnable
         JarvisState.removeProtocol(protocolLabel)
         JarvisState.addProtocol(protocolLabel, System.currentTimeMillis() + ms)
@@ -3799,7 +4288,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     JarvisState.finishAgent(agentId, "sem resposta")
                     thinking = false
                     updateMode()
-                    if (running && !mediaPaused) restartListening(350)
+                    if (running) restartListening(350)
                 }
             }
         }

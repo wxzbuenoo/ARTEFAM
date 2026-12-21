@@ -1,7 +1,7 @@
 {
-  "versionCode": 26,
-  "versionName": "26.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/30594011876853209/vzlvufxv5svbjlkyc90jcxru/jarvis-v26.apk",
-  "sha256": "8c099a9cf4ed87ec381c484ba837b42f7a58801437b247915dee22592f9ddfa9",
-  "notes": "v26 voz Antonio neural de verdade (sem aquecimento martelando a nuvem, Edge tenta todos os enderecos, diagnostico da fonte da voz no painel), conversa natural sem cortar a fala do senhor, painel com onda de voz e saudacao por horario/habito. Instale jarvis-v26.apk por cima, mesma chave. Link expira 2026-12-23 19:31 America/Sao_Paulo."
+  "versionCode": 27,
+  "versionName": "27.0",
+  "apkUrl": "https://muse.ai/files/1400109153196110/30346736281648023/2ovka1t2t65wzld5gffjn15y/jarvis-v27.apk",
+  "sha256": "bfc5eeff78ce6b01324112bf104413d020cdf1d357ea19eea015cf28d2cf4ffc",
+  "notes": "v27 agentes reais em paralelo (pedido composto roda ao mesmo tempo no celular e no servidor), escuta sentinela permanente que religa sozinha e nao para com outro app tocando, frente do painel so com o reator ARC, versao por voz, revisao completa, bloqueio da Vivo e palmas opcionais desligadas. Instale jarvis-v27.apk por cima, mesma chave. Link expira 2026-12-23 20:00 America/Sao_Paulo."
 }

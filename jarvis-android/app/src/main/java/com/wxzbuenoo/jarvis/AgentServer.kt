@@ -53,6 +53,59 @@ object AgentServer {
         }
     }
 
+    /**
+     * v27: agentes trabalhando no servidor agora (nomes), ou null se
+     * o servidor não responder. Bloqueante: fora da thread principal.
+     */
+    fun serverAgents(ctx: Context): List<String>? {
+        if (!configured(ctx)) return null
+        var conn: HttpURLConnection? = null
+        return try {
+            val base = Prefs.serverUrl(ctx).trimEnd('/')
+            conn = (URL("$base/agents").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 3_000
+                readTimeout = 5_000
+                setRequestProperty("Authorization", "Bearer " + Prefs.serverToken(ctx))
+            }
+            if (conn.responseCode !in 200..299) return null
+            val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            val arr = JSONObject(resp).optJSONArray("running") ?: return emptyList()
+            List(arr.length()) { i ->
+                val o = arr.optJSONObject(i)
+                o?.optString("agent").orEmpty() +
+                    if (o != null && o.optString("label").isNotBlank())
+                        ": " + o.optString("label") else ""
+            }.filter { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /** v27: cancela os agentes no servidor também. Bloqueante. */
+    fun cancelServerAgents(ctx: Context): Boolean {
+        if (!configured(ctx)) return false
+        var conn: HttpURLConnection? = null
+        return try {
+            val base = Prefs.serverUrl(ctx).trimEnd('/')
+            conn = (URL("$base/cancel-agents").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3_000
+                readTimeout = 5_000
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer " + Prefs.serverToken(ctx))
+            }
+            conn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     /** O servidor está de pé? Bloqueante: fora da thread principal. */
     fun health(ctx: Context): Boolean {
         if (Prefs.serverUrl(ctx).isBlank()) return false

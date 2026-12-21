@@ -108,6 +108,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_SHARE_GI = "share_gi"
+        const val EXTRA_REQUEST = "request" // vivo | battery | notify
     }
     private lateinit var rootLayout: LinearLayout
     private val panels = mutableListOf<LinearLayout>()
@@ -421,7 +422,7 @@ class MainActivity : Activity() {
         // v19: frente só com Plantão/Falar/Resumo; o resto é por voz.
         // v17: os 6 agentes como selos coloridos, sem poluir.
         val agentsTitle = TextView(this).apply {
-            text = "6 AGENTES ATIVOS"
+            text = "6 AGENTES NA EQUIPE"
             textSize = 10.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -512,6 +513,8 @@ class MainActivity : Activity() {
                 pressFx(it)
                 when (actionKind) {
                     "update" -> downloadUpdateFromPanel()
+                    "vivo" -> requestCallScreeningRole()
+                    "battery" -> requestBatteryExemption()
                     "notify" -> PhoneControl.openNotificationAccess(this@MainActivity)
                     "gi" -> shareGiRequests()
                 }
@@ -1280,55 +1283,34 @@ class MainActivity : Activity() {
             setOnClickListener { openBatterySettings() }
         })
 
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            isVerticalScrollBarEnabled = false
-            addView(rootLayout)
-        }
+        // v27 ordem do Lucas: frente SÓ o reator ARC, grande, sem
+        // nada em volta — sem botões, selos, linhas ou textos. Tudo
+        // por voz; toque no reator fala, toque longo conecta o
+        // servidor (gestos escondidos, nada visível além do reator).
         hudBackground = HudBackgroundView(this).apply {
             armor = Prefs.armor(this@MainActivity)
             eco = Prefs.eco(this@MainActivity)
+            visibility = View.GONE
         }
-
-        // Splash rápida de inicialização
-        val splash = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#020812"))
-            addView(TextView(this@MainActivity).apply {
-                text = "◉\n\nJ.A.R.V.I.S.\n\ninicializando sistemas…"
-                textSize = 22f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#9fe8ff"))
-                letterSpacing = 0.14f
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                ).apply { gravity = Gravity.CENTER }
-                setPadding(0, dp(260), 0, 0)
-            })
-        }
+        (core.parent as? android.view.ViewGroup)?.removeView(core)
+        val metrics = resources.displayMetrics
+        val coreSize = (minOf(metrics.widthPixels, metrics.heightPixels) * 0.88f).toInt()
+        core.layoutParams = FrameLayout.LayoutParams(coreSize, coreSize)
+            .apply { gravity = Gravity.CENTER }
         val frame = FrameLayout(this).apply {
-            addView(hudBackground)
-            addView(scroll)
-            addView(splash)
+            setBackgroundColor(bgColor())
+            addView(core)
         }
         setContentView(frame)
-        rootLayout.alpha = 0f
-        rootLayout.translationY = dp(22).toFloat()
-        rootLayout.animate().alpha(1f).translationY(0f).setDuration(650)
-            .setStartDelay(150).setInterpolator(DecelerateInterpolator()).start()
-        ObjectAnimator.ofFloat(splash, View.ALPHA, 1f, 0f).apply {
-            duration = 350
-            startDelay = 250
-            interpolator = DecelerateInterpolator()
-            start()
-        }
-        main.postDelayed({ frame.removeView(splash) }, 700)
+        core.alpha = 0f
+        core.animate().alpha(1f).setDuration(650)
+            .setInterpolator(DecelerateInterpolator()).start()
 
         requestPermissionsIfNeeded()
         if (intent?.getBooleanExtra(EXTRA_SHARE_GI, false) == true) {
             main.postDelayed({ shareGiRequests() }, 400)
         }
+        handleRequestExtra(intent)
         // v19: sem seletor de voz; a voz atual fica fixa e quieta.
     }
 
@@ -1338,7 +1320,20 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra(EXTRA_SHARE_GI, false) == true) {
             main.postDelayed({ shareGiRequests() }, 300)
         }
+        handleRequestExtra(intent)
         // v19: sem seletor de voz; a voz atual fica fixa e quieta.
+    }
+
+    /** Autorizações do Android só como tela do sistema, quando ele
+     *  liga a função por voz — nenhum botão permanente no painel. */
+    private fun handleRequestExtra(intent: Intent?) {
+        when (intent?.getStringExtra(EXTRA_REQUEST)) {
+            "vivo" -> main.postDelayed({ requestCallScreeningRole() }, 350)
+            "battery" -> main.postDelayed({ requestBatteryExemption() }, 350)
+            "notify" -> main.postDelayed(
+                { PhoneControl.openNotificationAccess(this) }, 350
+            )
+        }
     }
 
     override fun onResume() {
@@ -1422,88 +1417,74 @@ class MainActivity : Activity() {
     }
 
     private fun refreshUi() {
-        val running = JarvisService.running
-        val mode = if (running) JarvisState.mode else "DESLIGADO"
-        val micOk = hasMicPermission()
-        permissionBanner.visibility = if (micOk) View.GONE else View.VISIBLE
-        permissionButton.visibility = if (micOk) View.GONE else View.VISIBLE
-        // v13: estado em pt-BR simples, direto do serviço.
-        val modeLabel = when {
-            !micOk -> "Preciso da permissão do microfone"
-            !running -> "Desligado"
-            mode == "FALANDO" -> "Falando com você"
-            mode == "PENSANDO" -> "Trabalhando em silêncio"
-            mode == "ACORDADO" -> "Pode falar, estou ouvindo"
-            mode == "IGNORANDO" -> "Pausado: outro app tocando"
-            mode == "BOTAO" -> "Toque em Falar para conversar"
-            JarvisState.listenStatus == "Reiniciando escuta" ||
-                JarvisState.listenStatus == "Ligando o microfone" ->
-                "Ligando a escuta..."
-            else -> "Ouvindo você — é só chamar JARVIS"
-        }
-        if (modeText.text.toString() != modeLabel) modeText.text = modeLabel
-        core.mode = mode
-        voiceWave.mode = if (running) mode else "DESLIGADO"
-        voiceWave.armor = Prefs.armor(this)
-        voiceWave.invalidate()
+        // v27: frente só o reator — atualiza só o estado dele
+        // (ouvindo/pensando/falando pelo brilho e animação), sem
+        // recalcular lista nenhuma. Leve e fluido.
+        core.mode = if (JarvisService.running) JarvisState.mode else "DESLIGADO"
         core.armor = Prefs.armor(this)
         core.eco = Prefs.eco(this)
-        // v19: o núcleo se anima sozinho; sem invalidate forçado aqui.
-        if (hudBackground.armor != core.armor ||
-            hudBackground.eco != core.eco
-        ) {
-            hudBackground.armor = core.armor
-            hudBackground.eco = core.eco
-            hudBackground.invalidate()
-        }
-        val toggleLabel = if (running) "DESLIGAR PLANTÃO" else "LIGAR PLANTÃO"
-        if (toggleButton.text.toString() != toggleLabel) {
-            toggleButton.text = toggleLabel
-        }
-
-        // v19: botão único só quando um toque é necessário.
-        val updateReady = Prefs.updateAvailableCode(this) >
-            Updater.currentVersionCode(this) ||
-            JarvisState.updateAvailable.isNotBlank()
-        actionKind = when {
-            updateReady -> "update"
-            Prefs.notifyInstant(this) &&
-                !PhoneControl.notificationAccessGranted(this) -> "notify"
-            GiBridge.pending(this).isNotEmpty() -> "gi"
-            else -> ""
-        }
-        actionButton.text = when (actionKind) {
-            "update" -> "INSTALAR ATUALIZAÇÃO"
-            "notify" -> "AUTORIZAR NOTIFICAÇÕES"
-            "gi" -> "ENVIAR PEDIDO PRA GI"
-            else -> ""
-        }
-        actionButton.visibility =
-            if (actionKind.isBlank()) View.GONE else View.VISIBLE
-
-        val runningAgents = JarvisState.agentsSnapshot()
-            .filter { it.status == "rodando" }
-        val agentsLineText = if (runningAgents.isEmpty()) ""
-            else "Trabalhando agora: " +
-                runningAgents.joinToString(" · ") { it.name }
-        if (agentsLine.text.toString() != agentsLineText) {
-            agentsLine.text = agentsLineText
-        }
-        if (evolutionLine.text.toString() != JarvisState.evolutionLine) {
-            evolutionLine.text = JarvisState.evolutionLine
-        }
-        val voiceLineText = "Voz: " + JarvisState.voiceSource
-        if (voiceLine.text.toString() != voiceLineText) {
-            voiceLine.text = voiceLineText
-        }
-        // v19: nada além disso é atualizado — os painéis antigos não
-        // aparecem e não gastam processamento da tela principal.
     }
 
-    /**
-     * Se o serviço foi morto sem restaurar os volumes do anti-apito,
-     * desmuta aqui ao abrir o app (só quando o plantão não está rodando).
-     */
+    private fun hasCallScreeningRole(): Boolean = try {
+        val rm = getSystemService(android.app.role.RoleManager::class.java)
+        rm?.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING) == true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun requestCallScreeningRole() {
+        try {
+            val rm = getSystemService(android.app.role.RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(
+                    android.app.role.RoleManager.ROLE_CALL_SCREENING
+                )
+            ) {
+                startActivityForResult(
+                    rm.createRequestRoleIntent(
+                        android.app.role.RoleManager.ROLE_CALL_SCREENING
+                    ), 27
+                )
+            } else {
+                Toast.makeText(
+                    this,
+                    "Este aparelho não oferece triagem de chamadas.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } catch (_: Exception) {
+            Toast.makeText(
+                this,
+                "Não consegui abrir a autorização de triagem.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean = try {
+        val pm = getSystemService(Context.POWER_SERVICE)
+            as android.os.PowerManager
+        pm.isIgnoringBatteryOptimizations(packageName)
+    } catch (_: Exception) {
+        true
+    }
+
+    private fun requestBatteryExemption() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Exception) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                )
+            } catch (_: Exception) { }
+        }
+    }
+
     private fun restoreMutedStreamsIfIdle() {
         if (JarvisService.running) return
         val muted = Prefs.mutedStreams(this)

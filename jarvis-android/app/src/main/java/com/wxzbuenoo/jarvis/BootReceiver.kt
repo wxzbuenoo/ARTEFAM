@@ -11,12 +11,19 @@ import android.content.Intent
  * ou desligou a opção de boot no painel.
  */
 class BootReceiver : BroadcastReceiver() {
+    companion object {
+        const val ACTION_REVIVE = "com.wxzbuenoo.jarvis.REVIVE"
+    }
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         val boot = action == Intent.ACTION_BOOT_COMPLETED ||
             action == "android.intent.action.QUICKBOOT_POWERON"
         val updated = action == Intent.ACTION_MY_PACKAGE_REPLACED
-        if (!boot && !updated) return
+        val revive = action == ACTION_REVIVE
+        if (!boot && !updated && !revive) return
+        // v27: alarme de recuperação — só religa se o plantão estava
+        // ligado e o Lucas não desligou na mão.
+        if (revive && !Prefs.wasRunning(context)) return
         if (Prefs.userOff(context)) return
         if (boot && !Prefs.bootStart(context)) return
         if (updated && !Prefs.wasRunning(context) && !Prefs.bootStart(context)) return

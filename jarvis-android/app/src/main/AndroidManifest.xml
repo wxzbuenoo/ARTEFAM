@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="26"
-    android:versionName="26.0">
+    android:versionCode="27"
+    android:versionName="27.0">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- v12: diagnóstico de segurança precisa enxergar os apps instalados -->
@@ -23,6 +23,8 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
+    <!-- v27: escuta permanente sem a bateria matar o plantão -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- v6: Bluetooth (aparelhos pareados/conectados) -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH"
@@ -76,6 +78,17 @@
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- v27: triagem de chamadas (recusar Vivo/telemarketing).
+             Só age com o papel de triagem autorizado pelo Lucas. -->
+        <service
+            android:name=".VivoCallScreeningService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
             </intent-filter>
         </service>
 

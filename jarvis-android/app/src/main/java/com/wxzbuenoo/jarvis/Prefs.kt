@@ -188,6 +188,32 @@ object Prefs {
     fun setNotifyInstant(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("notify_instant", value).apply()
 
+    /** v27: acordar com duas palmas (extra, além do nome).
+     *  DESLIGADO por padrão: barulho da casa pode disparar sem querer
+     *  no aparelho dele; liga por voz "liga as palmas". */
+    fun clapWake(ctx: Context): Boolean = prefs(ctx).getBoolean("clap_wake", false)
+    fun setClapWake(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("clap_wake", value).apply()
+
+    /** v27: bloqueio de ligações da Vivo/telemarketing. Ligado por
+     *  padrão; só age depois do papel de triagem autorizado. */
+    fun vivoBlock(ctx: Context): Boolean = prefs(ctx).getBoolean("vivo_block", true)
+    fun setVivoBlock(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("vivo_block", value).apply()
+    fun vivoBlockedCount(ctx: Context): Int =
+        prefs(ctx).getInt("vivo_blocked_count", 0)
+    fun vivoBlockedLastAt(ctx: Context): Long =
+        prefs(ctx).getLong("vivo_blocked_last_at", 0L)
+    fun vivoBlockedLastLabel(ctx: Context): String =
+        prefs(ctx).getString("vivo_blocked_last_label", "") ?: ""
+    fun recordVivoBlocked(ctx: Context, label: String) {
+        prefs(ctx).edit()
+            .putInt("vivo_blocked_count", vivoBlockedCount(ctx) + 1)
+            .putLong("vivo_blocked_last_at", System.currentTimeMillis())
+            .putString("vivo_blocked_last_label", label)
+            .apply()
+    }
+
     fun proactive(ctx: Context): Boolean = prefs(ctx).getBoolean("proactive", true)
     fun setProactive(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("proactive", value).apply()
@@ -347,6 +373,24 @@ object Prefs {
             .putBoolean("smart_battery", false)
             .putBoolean("silence_beep", true)
             .putBoolean("ignore_other_apps", true)
+            .apply()
+    }
+
+    /**
+     * v27 escuta permanente (pedido do Lucas: "ele toda hora para"):
+     * destrava de uma vez ajustes que fazem a escuta parar ou recusar
+     * o chamado — modo só no botão, só minha voz e escuta leve.
+     * Depois ele pode religar por voz se quiser; o padrão é ouvir
+     * sempre, sentinela pelo nome, sem botão.
+     */
+    fun migrateV27(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.getBoolean("listen_always_v27", false)) return
+        p.edit()
+            .putBoolean("listen_always_v27", true)
+            .putString("listen_mode", "sentinela")
+            .putBoolean("only_my_voice", false)
+            .putBoolean("smart_battery", false)
             .apply()
     }
 
