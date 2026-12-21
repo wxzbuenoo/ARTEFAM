@@ -948,3 +948,58 @@ cotação falada e voz só o aparelho confirma.
 
 Teste: instale por cima e fale "JARVIS, cotação da Petrobras" e
 "JARVIS, simula dez reais por mês por doze meses".
+
+## v25 — autoevolução segura (21/12/2026)
+
+Pedido do Lucas: "alguma configuração que faça ele evoluir solo,
+tipo ele se autoprojeta e evolui" — e depois: o JARVIS pensa nos
+upgrades, manda pra Gi, e a Gi já coloca. Entregue na versão
+segura e honesta (`Evolution.kt`):
+
+- **Aprende sozinho com o uso**: comandos frequentes e os horários
+  em que o Lucas pede, preferências faladas ("prefiro...",
+  "fala mais curto"), correções ("quis dizer lanterna" vira
+  atalho aprendido) e atalhos ensinados ("quando eu falar modo
+  trabalho, faz resumo do dia"). Atalho perigoso (Pix, apagar,
+  senha, mensagem a terceiros) ele recusa aprender.
+- **Ajusta sozinho o reversível**: atalhos passam a funcionar,
+  o cérebro recebe as preferências aprendidas e, no horário em
+  que o Lucas costuma pedir algo, ele sugere curto (no máximo uma
+  vez por dia por categoria; só sugere, não executa).
+- **Registra o que aprendeu**: "JARVIS, o que você aprendeu" fala
+  hábitos, horários, atalhos, preferências e correções. Painel
+  limpo como estava, com uma linha curta da evolução.
+- **Se autoprojeta**: "JARVIS, evoluir agora" revisa os
+  aprendizados e propõe o próximo passo. Mudança grande só com o
+  "sim" dele: ajuste de configuração (ex.: resumo da manhã
+  automático no horário do hábito) aplica na hora do sim.
+- **Pensa nos upgrades e manda pra Gi**: a partir do uso e dos
+  erros ele gera propostas de upgrade e guarda a fila com status
+  (proposta / aprovada / na fila da Gi / enviada / respondida).
+  "JARVIS, manda upgrade pra Gi" prepara o envio pela ponte
+  existente — fila local + compartilhar manual, ou o endpoint que
+  o Lucas mesmo aprovou. Sem credencial, sem publicar pedido,
+  nada sai do celular sozinho; quem confirma o envio é o Lucas.
+  "JARVIS, status dos upgrades" fala a fila. Quem implementa é a
+  Gi, nas melhorias que o Lucas autorizou, na próxima versão.
+- **Interruptor por voz**: "desliga a evolução" para de aprender;
+  "liga a evolução" volta. "Apaga o que aprendeu" zera tudo.
+- **Limites duros**: ele NUNCA reescreve o próprio código no
+  celular, nunca muda permissões, nunca gasta, nunca manda
+  mensagem a terceiros, nunca mexe em conta sozinho. Só aprende
+  de comando dado depois de chamar "JARVIS" (ou pelo painel) —
+  conversa do ambiente, nunca. Guarda categorias, horários e
+  contagens no aparelho, não transcrição do que o Lucas fala
+  (atalho/preferência que ele ensina, sim, porque ele pediu).
+
+Entrega: **`jarvis-v25.apk`** (versionCode 25, mesma chave debug
+da v24 — certificado conferido idêntico, instala por cima).
+sha256
+`04953cea15860877e7d9d90d8f1acd89c486e8ab4e12f05a6a3b7a44168f4df2`.
+Testado daqui: lógica local de aprendizado (categorias, atalho
+ensinado, atalho perigoso recusado, correção, preferência,
+estatísticas) e compilação completa do APK. Aprendizado falado e
+voz só o aparelho confirma.
+
+Teste: instale por cima e fale "JARVIS, o que você aprendeu",
+"JARVIS, evoluir agora" e "JARVIS, manda upgrade pra Gi".

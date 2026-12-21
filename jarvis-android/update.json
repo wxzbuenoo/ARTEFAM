@@ -1,7 +1,7 @@
 {
-  "versionCode": 24,
-  "versionName": "24.0",
+  "versionCode": 25,
+  "versionName": "25.0",
   "apkUrl": "",
-  "sha256": "b2eac5badd06897e36c2da6ad9ef51cb14031a5550429099375be723619bfa6d",
-  "notes": "v24 modo financas seguro: conceitos, cotacao/tendencia passada/risco de ativo e simulacao de aportes (10% do Pix na LIG). Ninguem preve a bolsa: sem previsao e sem recomendar comprar/vender. Instale jarvis-v24.apk por cima, mesma chave."
+  "sha256": "04953cea15860877e7d9d90d8f1acd89c486e8ab4e12f05a6a3b7a44168f4df2",
+  "notes": "v25 autoevolucao segura: aprende habitos, atalhos, preferencias e correcoes com o uso; propoe upgrades e manda pra Gi pela ponte (Lucas confirma o envio). Nunca reescreve o proprio codigo, nunca muda permissoes, mudanca grande so com o sim dele. Instale jarvis-v25.apk por cima, mesma chave."
 }

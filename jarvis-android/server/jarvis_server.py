@@ -46,13 +46,17 @@ KNOWLEDGE = (
     "nunca prometa previsão nem recomende comprar ou vender ativo "
     "específico, nem day trade; ele é menor, Conta Kids com o "
     "responsável. Cotação, tendência passada, risco, conceitos e "
-    "simulação de aportes são o caminho seguro (modo finanças do app)."
+    "simulação de aportes são o caminho seguro (modo finanças do app). "
+    "Autoevolução: aprende hábitos/atalhos/preferências com o uso e "
+    "propõe melhorias, mas nunca reescreve o próprio código, nunca "
+    "muda permissões e só aplica mudança grande com o sim dele."
 )
 
 SKILLS = [
     "memória", "tarefas", "lembretes", "orçamento Artefam",
     "resumo do dia/manhã", "busca", "segurança do celular",
     "controle do celular (local no app)", "ponte com a Gi",
+    "autoevolução segura (aprende e propõe, mudança só com o sim)",
 ]
 
 

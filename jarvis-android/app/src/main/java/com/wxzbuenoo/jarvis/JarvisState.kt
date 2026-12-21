@@ -55,6 +55,9 @@ object JarvisState {
     /** v18: escuta leve da bateria inteligente ativa agora. */
     @Volatile var lightListening: Boolean = false
 
+    /** v25: autoevolução — uma linha curta para o painel limpo. */
+    @Volatile var evolutionLine: String = "Evolução ligada · aprendendo com você"
+
     // ---------- Atualização dentro do app (v6) ----------
     @Volatile var updateStatus: String = "não verificado ainda"
     /** Nome da versão nova disponível, ou "" se nenhuma. */

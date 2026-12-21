@@ -70,6 +70,7 @@ class MainActivity : Activity() {
     private lateinit var protocolsText: TextView
     private lateinit var agentsText: TextView
     private lateinit var agentsLine: TextView
+    private lateinit var evolutionLine: TextView
     private lateinit var memoryText: TextView
     private lateinit var logText: TextView
     private lateinit var toggleButton: Button
@@ -454,6 +455,15 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(10), dp(8), 0)
         }
         rootLayout.addView(agentsLine)
+        // v25: autoevolução em uma linha curta, sem poluir o painel.
+        Evolution.refreshState(this)
+        evolutionLine = TextView(this).apply {
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#7fd4a8"))
+            setPadding(dp(8), dp(6), dp(8), 0)
+        }
+        rootLayout.addView(evolutionLine)
         rootLayout.addView(TextView(this).apply {
             text = "É só falar: \"JARVIS, ...\""
             textSize = 12.5f
@@ -1457,6 +1467,9 @@ class MainActivity : Activity() {
                 runningAgents.joinToString(" · ") { it.name }
         if (agentsLine.text.toString() != agentsLineText) {
             agentsLine.text = agentsLineText
+        }
+        if (evolutionLine.text.toString() != JarvisState.evolutionLine) {
+            evolutionLine.text = JarvisState.evolutionLine
         }
         // v19: nada além disso é atualizado — os painéis antigos não
         // aparecem e não gastam processamento da tela principal.

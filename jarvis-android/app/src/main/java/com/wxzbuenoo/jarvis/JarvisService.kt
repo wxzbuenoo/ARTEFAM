@@ -334,6 +334,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private fun startPlantao(announce: Boolean) {
         Prefs.migrateV20(this) // v20: destrava ajustes de escuta presos
         Prefs.migrateV21(this) // v21: super IA, sem perder memória/tarefas
+        Evolution.refreshState(this) // v25: linha da autoevolução no painel
         running = true
         Prefs.setWasRunning(this, true)
         Prefs.setUserOff(this, false)
@@ -1826,9 +1827,34 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         handleCommand(command)
     }
 
-    private fun handleCommand(command: String) {
+    private fun handleCommand(rawCommand: String) {
+        var command = rawCommand
         if (command in setOf("para", "cancela", "chega", "silencio", "espera")) {
             interruptCurrent(openListen = true)
+            return
+        }
+        // v25 autoevolução: proposta esperando o sim dele. Mudança
+        // grande só com aprovação; sem sim, nada muda.
+        val pendingEvolution = Evolution.pendingProposal(this)
+        if (pendingEvolution != null &&
+            command in setOf(
+                "sim", "aprova", "aprovado", "pode", "quero", "faz isso",
+                "aprova a evolucao", "sim aprova"
+            )
+        ) {
+            val (speech, forGi) = Evolution.applyApproved(this, pendingEvolution)
+            if (forGi != null) {
+                GiBridge.add(this, forGi)
+                JarvisState.addLog("Upgrade aprovado na fila da Gi: $forGi")
+            }
+            speak(speech)
+            return
+        }
+        if (pendingEvolution != null &&
+            command in setOf("nao", "recusa", "nao aprova", "deixa pra la")
+        ) {
+            Evolution.clearPendingProposal(this)
+            speak("Proposta descartada, senhor. Nada mudou.")
             return
         }
         // v13 proativo: "sim" ativa o alarme sugerido (ele confirma
@@ -1864,10 +1890,80 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             speak("Proativo ligado, senhor.")
             return
         }
+        // v25 autoevolução: aprende com o comando (frequência,
+        // horário, preferência, correção, atalho ensinado) em
+        // silêncio; só confirma curto quando aprendeu algo na hora.
+        val learnedNote = Evolution.record(this, command)
+        if (learnedNote != null) {
+            speak(learnedNote)
+            return
+        }
+        // Atalho aprendido vira o comando de verdade.
+        command = Evolution.aliasAction(this, command) ?: command
         val now = System.currentTimeMillis()
         if (now > awakeUntil) awakeHardCap = now + AWAKE_WINDOW_MS + AWAKE_HARD_EXTRA_MS
         awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         when {
+            // v25 autoevolução segura: aprende solo, propõe, e só
+            // aplica mudança grande com o sim dele (Evolution.kt).
+            command.contains("desliga a evolucao") ||
+                command.contains("para de evoluir") ||
+                command.contains("evolucao desligada") -> {
+                Evolution.setEnabled(this, false)
+                speak("Evolução desligada, senhor. Não aprendo nada novo.")
+            }
+            command.contains("liga a evolucao") ||
+                command.contains("pode evoluir") ||
+                command.contains("evolucao ligada") ||
+                command == "modo evolucao" -> {
+                Evolution.setEnabled(this, true)
+                speak("Evolução ligada, senhor. Aprendo com o uso e proponho melhorias; nada muda sem seu sim.")
+            }
+            command.contains("o que voce aprendeu") ||
+                command.contains("o que aprendeu") ||
+                command.contains("seus aprendizados") ||
+                command == "aprendizados" ->
+                speak(Evolution.learnedSpeech(this), long = true)
+            command.contains("evoluir agora") ||
+                command.contains("evolui agora") ||
+                command.contains("revisa o que aprendeu") ||
+                command.contains("propoe uma melhoria") ||
+                command.contains("sugere um upgrade") ||
+                command.contains("sugere uma melhoria") ->
+                speak(Evolution.evolveNowSpeech(this), long = true)
+            command.contains("apaga o que aprendeu") ||
+                command.contains("esquece o que aprendeu") ||
+                command.contains("apaga os aprendizados") -> {
+                Evolution.clearAll(this)
+                speak("Aprendizados apagados, senhor. Começo do zero.")
+            }
+            command.contains("manda upgrade pra gi") ||
+                command.contains("manda os upgrades pra gi") ||
+                command.contains("envia upgrade pra gi") ||
+                command.contains("manda upgrade para a gi") -> {
+                // v25: ele pensa nos upgrades, guarda a fila e
+                // prepara o envio pela ponte existente. Nada sai
+                // sozinho: o Lucas confirma no compartilhar (ou vai
+                // pelo endpoint que ele mesmo aprovou). Sem
+                // credencial, sem publicar pedido.
+                val prepared = Evolution.queueUpgradesForGi(this)
+                if (prepared == 0) {
+                    speak("Nenhum upgrade novo pra mandar, senhor. Diga status dos upgrades.")
+                } else {
+                    JarvisState.addLog("$prepared upgrade(s) preparados pra Gi")
+                    speak("$prepared upgrade(s) preparado(s) pra Gi, senhor. É só confirmar o envio.")
+                    sendGiRequests()
+                }
+            }
+            command.contains("status dos upgrades") ||
+                command.contains("meus upgrades") ||
+                command.contains("propostas de upgrade") ->
+                speak(Evolution.upgradeStatusSpeech(this), long = true)
+            command.contains("evolucao") -> speak(
+                if (Evolution.enabled(this))
+                    "Evolução ligada, senhor: ${Evolution.learnedCount(this)} aprendizado(s). Diga o que você aprendeu ou evoluir agora."
+                else "Evolução desligada, senhor. Diga liga a evolução."
+            )
             command.contains("pare de ouvir") || command.contains("pode descansar") ||
                 (command.contains("desliga") && command.contains("plantao")) -> {
                 awakeUntil = 0
@@ -2115,7 +2211,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 }
             }
             command.contains("comandos") || command == "ajuda" ->
-                speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. Finanças — cotação e tendência passada de um ativo, conceitos e simulação de aportes, sem prever a bolsa. E também: verifica vírus, quantos agentes, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.", long = true)
+                speak("Senhor, eu sei: celular — lanterna, não perturbe, abrir aplicativo, volume e brilho. Dia a dia — resumo da manhã, clima, tarefas, timer e lembrete. Artefam — orçamento com medidas e clientes. Finanças — cotação e tendência passada de um ativo, conceitos e simulação de aportes, sem prever a bolsa. Evolução — aprendo seus hábitos sozinho: o que você aprendeu, evoluir agora, manda upgrade pra Gi, desliga a evolução. E também: verifica vírus, quantos agentes, baixar atualização, pede pra Gi e perguntas livres. É só chamar JARVIS e falar.", long = true)
             command.contains("ativar armadura") || command == "armadura" -> {
                 Prefs.setArmor(this, true); JarvisState.armor = true
                 speak("Armadura ativada, senhor.")
@@ -2708,7 +2804,11 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 Prefs.markProactiveNotified(this, key)
                 speak("Senhor, tem pedido pra Gi parado: ${stale.text}. Diga envia pra Gi quando quiser.")
             }
+            return
         }
+        // v25 autoevolução: sugestão pelo hábito aprendido, no
+        // máximo uma por dia por categoria. Só sugere, não executa.
+        Evolution.habitSuggestion(this)?.let { speak(it) }
     }
 
     private fun cancelTaskReminder(task: GiFunctions.Task) {
@@ -3626,6 +3726,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             val notes = Prefs.notes(this)
             if (notes.isNotEmpty()) ctxParts.add("anotações recentes: " +
                 notes.takeLast(3).joinToString("; "))
+            val evolutionCtx = Evolution.contextLine(this)
+            if (evolutionCtx.isNotBlank()) ctxParts.add(evolutionCtx)
             val pendGi = GiBridge.pending(this).size
             if (pendGi > 0) ctxParts.add("$pendGi pedido(s) pendente(s) para a Gi")
             val longAnswer = listOf(
