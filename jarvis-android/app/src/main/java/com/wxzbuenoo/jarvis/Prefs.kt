@@ -259,6 +259,17 @@ object Prefs {
     // ---------- Plantão no boot ----------
 
     fun bootStart(ctx: Context): Boolean = prefs(ctx).getBoolean("boot_start", true)
+
+    // v31: apelidos de contato ditos por ele ("minha mãe é Maria").
+    // Nunca presumimos quem é a mãe/pai: só o que ele configurar.
+    fun contactAlias(ctx: Context, alias: String): String? =
+        prefs(ctx).getString("alias_" + alias.lowercase().trim(), null)
+
+    fun setContactAlias(ctx: Context, alias: String, contactName: String) {
+        prefs(ctx).edit()
+            .putString("alias_" + alias.lowercase().trim(), contactName)
+            .apply()
+    }
     fun setBootStart(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("boot_start", value).apply()
 

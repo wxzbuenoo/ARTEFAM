@@ -292,6 +292,62 @@ object PhoneControl {
         }
     }
 
+    /** Todos os contatos que batem com o nome (pra desambiguar). */
+    fun findContacts(ctx: Context, rawName: String): List<Pair<String, String>> {
+        if (!hasContactsPermission(ctx)) return emptyList()
+        val name = norm(rawName)
+        if (name.isBlank()) return emptyList()
+        val out = mutableListOf<Pair<String, String>>()
+        try {
+            val cursor = ctx.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null, null, null
+            ) ?: return emptyList()
+            cursor.use {
+                while (it.moveToNext()) {
+                    val display = it.getString(0).orEmpty()
+                    val number = it.getString(1).orEmpty()
+                    if (display.isBlank() || number.isBlank()) continue
+                    if (norm(display).contains(name) ||
+                        name.contains(norm(display))
+                    ) {
+                        if (out.none { o -> o.first == display }) {
+                            out.add(display to number)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) { }
+        // Nome exato primeiro.
+        return out.sortedByDescending { norm(it.first) == name }
+    }
+
+    fun hasCallPermission(ctx: Context): Boolean =
+        ctx.checkSelfPermission(Manifest.permission.CALL_PHONE) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Liga DE VERDADE. Só é chamado depois da autorização falada
+     * do Lucas na hora ("liga"/"autorizo"). Sem permissão de
+     * telefone, abre o discador com o número (ele toca em ligar).
+     * Devolve true se a chamada saiu direto.
+     */
+    fun callNow(ctx: Context, number: String): Boolean {
+        if (!hasCallPermission(ctx)) {
+            open(ctx, Intent(Intent.ACTION_DIAL,
+                Uri.parse("tel:$number")))
+            return false
+        }
+        return open(
+            ctx,
+            Intent(Intent.ACTION_CALL, Uri.parse("tel:$number"))
+        )
+    }
+
     /** Abre o discador já com o número: quem liga é o Lucas, no toque. */
     fun dial(ctx: Context, rawName: String): String {
         val contact = findContactPhone(ctx, rawName)

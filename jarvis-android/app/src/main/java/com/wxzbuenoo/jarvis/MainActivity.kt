@@ -1339,6 +1339,16 @@ class MainActivity : Activity() {
             "notify" -> main.postDelayed(
                 { PhoneControl.openNotificationAccess(this) }, 350
             )
+            // v31: contatos + telefone pra ligação por voz
+            "call" -> main.postDelayed({ requestPhonePermissions() }, 350)
+            // v31: acessibilidade opcional (agir dentro dos apps)
+            "accessibility" -> main.postDelayed({
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    )
+                } catch (_: Exception) { }
+            }, 350)
             // v28: autorização única pra autoevolução instalar sozinho
             "install" -> main.postDelayed({
                 try {
@@ -1732,6 +1742,10 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.READ_CONTACTS) !=
             PackageManager.PERMISSION_GRANTED
         ) needed.add(Manifest.permission.READ_CONTACTS)
+        // v31: ligar por voz (só após autorização falada na hora)
+        if (checkSelfPermission(Manifest.permission.CALL_PHONE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) needed.add(Manifest.permission.CALL_PHONE)
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
             PackageManager.PERMISSION_GRANTED
         ) needed.add(Manifest.permission.ACCESS_FINE_LOCATION)

@@ -87,6 +87,8 @@ object JarvisState {
 
     // ---------- Notificações (v10, só com autorização do Lucas) ----------
     @Volatile var notificationsAllowed: Boolean = false
+    /** v31: acessibilidade opcional ligada pelo Lucas. */
+    @Volatile var accessibilityOn: Boolean = false
     val notifications: MutableList<String> =
         Collections.synchronizedList(mutableListOf())
 

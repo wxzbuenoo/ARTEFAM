@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="30"
-    android:versionName="30.0">
+    android:versionCode="31"
+    android:versionName="31.0">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- v12: diagnóstico de segurança precisa enxergar os apps instalados -->
@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- v10: controle do celular (só com permissão/confirmação dele) -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- v31: ligar por voz SÓ após autorização falada na hora -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
@@ -82,6 +84,22 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- v31: acessibilidade OPCIONAL (ele liga na tela do
+             sistema): ler a tela, tocar pelo nome, preencher
+             campo. Nunca envia sozinho, nunca lê senha. -->
+        <service
+            android:name=".JarvisAccessibilityService"
+            android:exported="false"
+            android:label="JARVIS (agir nos apps)"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
         </service>
 
         <!-- v27: triagem de chamadas (recusar Vivo/telemarketing).

@@ -37,7 +37,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-OUVINTE_VERSION = "30"
+OUVINTE_VERSION = "31"
 HERE = Path(__file__).resolve().parent
 MODELO_DIR = HERE / "modelo-voz"
 MODELO_NOME = "vosk-model-small-pt-0.3"
@@ -142,35 +142,63 @@ def modelo_pronto():
 
 
 def baixar_modelo():
+    """v31: com progresso no log, timeout e retomada (3 tentativas).
+    Antes travava em silêncio e ninguém sabia em que etapa estava."""
     if modelo_pronto():
         return True
     MODELO_DIR.mkdir(exist_ok=True)
     destino = MODELO_DIR / f"{MODELO_NOME}.zip"
-    log(f"baixando o modelo de voz offline (~31 MB) de alphacephei.com...")
-    req = urllib.request.Request(MODELO_URL,
-                                 headers={"User-Agent": "jarvis-ouvinte"})
-    with urllib.request.urlopen(req, timeout=120) as r, \
-            destino.open("wb") as fh:
-        while True:
-            bloco = r.read(1 << 20)
-            if not bloco:
-                break
-            fh.write(bloco)
-    with zipfile.ZipFile(destino) as zf:
-        for nome in zf.namelist():      # nada fora da pasta do modelo
-            alvo = (MODELO_DIR / nome).resolve()
-            if not str(alvo).startswith(str(MODELO_DIR.resolve())):
-                raise RuntimeError("zip do modelo com caminho estranho")
-        zf.extractall(MODELO_DIR)
-    destino.unlink(missing_ok=True)
-    if not modelo_pronto():
-        raise RuntimeError("modelo baixado mas incompleto")
-    log("modelo de voz pronto (offline, nada sai do notebook).")
-    return True
+    ultimo_erro = None
+    for tentativa in (1, 2, 3):
+        try:
+            status(False, f"baixando modelo de voz (tentativa {tentativa}/3)")
+            log(f"etapa 2/2: baixando o modelo de voz offline "
+                f"(~31 MB, tentativa {tentativa}/3)...")
+            req = urllib.request.Request(
+                MODELO_URL, headers={"User-Agent": "jarvis-ouvinte"})
+            baixado = 0
+            proximo_aviso = 5 << 20
+            with urllib.request.urlopen(req, timeout=60) as r, \
+                    destino.open("wb") as fh:
+                while True:
+                    bloco = r.read(1 << 20)
+                    if not bloco:
+                        break
+                    fh.write(bloco)
+                    baixado += len(bloco)
+                    if baixado >= proximo_aviso:
+                        log(f"modelo: {baixado // (1 << 20)} MB baixados...")
+                        proximo_aviso += 5 << 20
+            log(f"modelo baixado ({baixado // (1 << 20)} MB), "
+                "descompactando...")
+            with zipfile.ZipFile(destino) as zf:
+                for nome in zf.namelist():  # nada fora da pasta do modelo
+                    alvo = (MODELO_DIR / nome).resolve()
+                    if not str(alvo).startswith(
+                            str(MODELO_DIR.resolve())):
+                        raise RuntimeError(
+                            "zip do modelo com caminho estranho")
+                zf.extractall(MODELO_DIR)
+            destino.unlink(missing_ok=True)
+            if not modelo_pronto():
+                raise RuntimeError("modelo baixado mas incompleto")
+            log("modelo de voz pronto (offline, nada sai do notebook).")
+            return True
+        except Exception as exc:
+            ultimo_erro = exc
+            log(f"baixar o modelo falhou ({exc}); "
+                + ("tentando de novo em 5s..." if tentativa < 3
+                   else "desisti por agora, tento na próxima vez."))
+            destino.unlink(missing_ok=True)
+            if tentativa < 3:
+                time.sleep(5)
+    raise RuntimeError(f"não baixou o modelo de voz: {ultimo_erro}")
 
 
 def instalar():
-    """Dependências + modelo. Roda uma vez (arquivo 7 / instalador)."""
+    """Dependências + modelo. Roda uma vez (arquivo 7 / instalador).
+    v31: pip com timeout de 5 min, saída no log e 2 tentativas —
+    antes o pip --quiet travava pra sempre sem deixar rastro."""
     faltando = []
     for modulo in ("vosk", "sounddevice"):
         try:
@@ -178,10 +206,44 @@ def instalar():
         except Exception:
             faltando.append(modulo)
     if faltando:
-        log(f"instalando {', '.join(faltando)} (uma vez só)...")
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "--quiet",
-             "--disable-pip-version-check"] + faltando)
+        ultimo_erro = None
+        for tentativa in (1, 2):
+            try:
+                status(False, "instalando bibliotecas do ouvinte "
+                              f"(tentativa {tentativa}/2)")
+                log(f"etapa 1/2: instalando {', '.join(faltando)} "
+                    f"(uma vez só, tentativa {tentativa}/2, "
+                    "limite de 5 minutos)...")
+                proc = subprocess.run(
+                    [sys.executable, "-m", "pip", "install",
+                     "--disable-pip-version-check",
+                     "--timeout", "30", "--retries", "2"] + faltando,
+                    capture_output=True, text=True, timeout=300)
+                for linha in (proc.stdout or "").splitlines()[-6:]:
+                    log(f"pip: {linha.strip()}")
+                if proc.returncode != 0:
+                    for linha in (proc.stderr or "").splitlines()[-6:]:
+                        log(f"pip erro: {linha.strip()}")
+                    raise RuntimeError(
+                        f"pip saiu com código {proc.returncode}")
+                break
+            except subprocess.TimeoutExpired:
+                ultimo_erro = "pip passou de 5 minutos e foi parado"
+                log(f"{ultimo_erro}; "
+                    + ("tentando de novo..." if tentativa < 2
+                       else "confira a internet e rode o arquivo 7."))
+            except Exception as exc:
+                ultimo_erro = str(exc)
+                log(f"instalar bibliotecas falhou ({exc}); "
+                    + ("tentando de novo em 5s..." if tentativa < 2
+                       else "confira a internet e rode o arquivo 7."))
+                if tentativa < 2:
+                    time.sleep(5)
+        else:
+            status(False, f"ouvinte não instalou: {ultimo_erro}")
+            raise RuntimeError(
+                f"não instalou as bibliotecas: {ultimo_erro}")
+        log("bibliotecas do ouvinte instaladas.")
     baixar_modelo()
     log("ouvinte instalado: dependências e modelo prontos.")
     return True
@@ -235,13 +297,31 @@ def falar(texto):
                         "quiet", str(arquivo)], check=False)
 
 
+def _avisos_loop():
+    """v31: timers/lembretes do servidor falados no PC."""
+    while True:
+        time.sleep(10)
+        try:
+            req = urllib.request.Request(
+                BASE + "/avisos",
+                headers={"Authorization": f"Bearer {_token()}"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                dados = json.loads(r.read().decode("utf-8", "replace"))
+            for aviso in dados.get("avisos", []):
+                log(f"aviso falado: {aviso}")
+                falar(aviso)
+        except Exception:
+            pass  # servidor fora do ar: tenta no próximo ciclo
+
+
 # ------------------------------------------------------- autoatualização
 def _auto_atualizar():
     """Mesmo canal do servidor: URL fixa do repositório do Lucas."""
     if os.environ.get("JARVIS_NO_AUTO_UPDATE") == "1":
         return
+    time.sleep(60)  # v31: primeira checagem logo ao ligar
     while True:
-        time.sleep(6 * 3600)
+        time.sleep(15 * 60)  # v31: a cada 15 min (era 6h)
         try:
             req = urllib.request.Request(
                 UPDATE_URL, headers={"User-Agent": "jarvis-ouvinte"})
@@ -373,6 +453,7 @@ def main():
         log("já tem um ouvinte rodando; este sai pra não duplicar.")
         return 0
     threading.Thread(target=_auto_atualizar, daemon=True).start()
+    threading.Thread(target=_avisos_loop, daemon=True).start()
     espera = 2
     while True:                     # vigia: caiu, volta sozinho
         try:

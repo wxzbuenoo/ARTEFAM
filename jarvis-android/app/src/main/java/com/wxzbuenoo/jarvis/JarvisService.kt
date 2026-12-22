@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -135,6 +136,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         private const val OWN_AUDIO_GRACE_MS = 3_500L
         // v13: watchdog e tetos anti-travamento.
         private const val WATCHDOG_MS = 1_000L
+        private const val UPDATE_CHECK_MS = 15 * 60_000L // v31
         // Pausa por outro app nunca passa disso sem uma nova tentativa:
         // retoma a escuta e, se o vídeo ainda estiver tocando de verdade,
         // a verificação pausa de novo em menos de 1s.
@@ -288,8 +290,30 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private var calibratingVoice = false
     private val calibrationSamples = mutableListOf<Float>()
     private var pendingWhatsAppText = ""
+    // v31: resposta ditada esperando o "envia" dele. Nunca sai
+    // sozinha: sem confirmação falada, nada é enviado.
+    private var pendingReply: Pair<Messages.Msg, String>? = null
+    // v31: ligação esperando autorização falada dele na hora.
+    private var pendingCall: Pair<String, String>? = null
     private var screenOffSince = 0L
     @Volatile private var lightListening = false
+    // v31: autoevolução de verdade — confere atualização a cada
+    // 15 min enquanto o plantão roda (antes: só a cada 6h e sem
+    // loop, então a v30 só chegaria de madrugada = não funcionou).
+    private val updateCheckRunnable = object : Runnable {
+        override fun run() {
+            if (!running) return
+            maybeAutoCheckUpdate()
+            if (running) main.postDelayed(this, UPDATE_CHECK_MS)
+        }
+    }
+    // v31: acordou/desbloqueou o celular = confere na hora.
+    private val wakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (running) maybeAutoCheckUpdate()
+        }
+    }
+    private var wakeReceiverOn = false
     private val proactiveRunnable = object : Runnable {
         override fun run() {
             if (!running) return
@@ -475,6 +499,17 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             }
         }.apply { isDaemon = true; start() }
         maybeAutoCheckUpdate()
+        main.removeCallbacks(updateCheckRunnable)
+        main.postDelayed(updateCheckRunnable, UPDATE_CHECK_MS)
+        if (!wakeReceiverOn) {
+            try {
+                registerReceiver(wakeReceiver, IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_USER_PRESENT)
+                })
+                wakeReceiverOn = true
+            } catch (_: Exception) {}
+        }
         scheduleTaskReminders() // v8: lembretes das tarefas com hora
         main.removeCallbacks(proactiveRunnable)
         main.postDelayed(proactiveRunnable, 60_000L) // v13: modo proativo
@@ -538,6 +573,10 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // desligou), agenda a volta sozinho em 1 minuto.
         if (!Prefs.userOff(this)) scheduleReviveAlarm(60_000L)
         running = false
+        if (wakeReceiverOn) {
+            try { unregisterReceiver(wakeReceiver) } catch (_: Exception) {}
+            wakeReceiverOn = false
+        }
         mediaPaused = false
         JarvisState.mediaPlaying = false
         unregisterPlaybackCallback()
@@ -2120,6 +2159,141 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             .replace(Regex("\\b(status dos agente|status de agentes|quantos agente trabalhando)\\b"), "status dos agentes")
             .replace(Regex("\\b(bloqueio da vivo|bloqueio vivo|liga o bloqueio)\\b"), "liga o bloqueio da vivo")
             .replace(Regex("\\b(orcamento artefam|orcamento da artefam)\\b"), "orcamento artefam")
+        // v31: confirmação da resposta ditada vem ANTES do
+        // "cancela" genérico. "envia" envia; "cancela" descarta.
+        if (pendingReply != null) {
+            val (msg, text) = pendingReply!!
+            when (command) {
+                "envia", "enviar", "manda", "pode enviar", "envia sim" -> {
+                    pendingReply = null
+                    val ok = Messages.sendReply(this, msg, text)
+                    speak(
+                        if (ok) "Enviado no ${msg.app}, senhor."
+                        else "Não consegui enviar pela notificação, senhor. " +
+                            "Diga abrir conversa que eu abro pra você."
+                    )
+                    return
+                }
+                "cancela", "cancelar", "nao envia", "descarta" -> {
+                    pendingReply = null
+                    speak("Resposta descartada, senhor. Nada foi enviado.")
+                    return
+                }
+            }
+        }
+        // v31: autorização da ligação ("liga pra minha mãe" ->
+        // ele confirma quem é -> Lucas autoriza -> liga).
+        if (pendingCall != null) {
+            val (name, number) = pendingCall!!
+            when (command) {
+                "liga", "pode ligar", "autorizo", "sim", "pode",
+                "liga sim", "confirmo" -> {
+                    pendingCall = null
+                    val direct = PhoneControl.callNow(this, number)
+                    if (direct) {
+                        // Viva-voz logo que a chamada conecta.
+                        main.postDelayed({
+                            try {
+                                val am = getSystemService(
+                                    Context.AUDIO_SERVICE
+                                ) as android.media.AudioManager
+                                @Suppress("DEPRECATION")
+                                am.isSpeakerphoneOn = true
+                            } catch (_: Exception) { }
+                        }, 2_500)
+                        speak("Ligando pra $name, senhor.")
+                    } else {
+                        speak(
+                            "Abri o telefone com o número de $name, " +
+                                "senhor. Toque em ligar, e autorize " +
+                                "o telefone quando eu pedir pra " +
+                                "ligar direto da próxima vez.",
+                            long = true
+                        )
+                        openPanelRequest("call")
+                    }
+                    return
+                }
+                "cancela", "cancelar", "nao liga", "desiste" -> {
+                    pendingCall = null
+                    speak("Ligação cancelada, senhor. Não liguei.")
+                    return
+                }
+            }
+        }
+        // Apelido configurado por voz: "minha mãe é Maria".
+        val aliasMatch = Regex(
+            "^(minha mae|meu pai|minha namorada|meu namorado|" +
+                "minha irma|meu irmao) e (.+)$"
+        ).find(command)
+        if (aliasMatch != null) {
+            val alias = aliasMatch.groupValues[1]
+            val who = aliasMatch.groupValues[2].trim()
+            Prefs.setContactAlias(this, alias, who)
+            speak(
+                "Guardado, senhor: $alias é $who nos contatos. " +
+                    "Diga liga pra $alias quando quiser.",
+                long = true
+            )
+            return
+        }
+        val callMatch = Regex(
+            "^(?:liga|ligar|telefona|telefonar) (?:pra|para) (.+)$"
+        ).find(command)
+        if (callMatch != null) {
+            var who = callMatch.groupValues[1].trim()
+            val aliasKey = who.removePrefix("a ").removePrefix("o ")
+            val aliased = Prefs.contactAlias(this, aliasKey)
+                ?: Prefs.contactAlias(this, who)
+            if (aliased != null) who = aliased
+            else if (aliasKey in setOf(
+                    "minha mae", "meu pai", "minha namorada",
+                    "meu namorado", "minha irma", "meu irmao"
+                )
+            ) {
+                speak(
+                    "Não presumo quem é, senhor. Qual o nome de " +
+                        "$aliasKey nos contatos? Diga: $aliasKey é, " +
+                        "e o nome dela ou dele.",
+                    long = true
+                )
+                return
+            }
+            if (!PhoneControl.hasContactsPermission(this)) {
+                openPanelRequest("call")
+                speak(
+                    "Pra eu achar $who nos contatos e ligar, " +
+                        "autorize contatos e telefone na tela " +
+                        "que abriu, senhor. É uma vez só.",
+                    long = true
+                )
+                return
+            }
+            val found = PhoneControl.findContacts(this, who)
+            when {
+                found.isEmpty() -> speak(
+                    "Não achei $who nos contatos, senhor.",
+                    long = true
+                )
+                found.size > 1 &&
+                    found[0].first.lowercase() != who -> speak(
+                    "Achei mais de um, senhor: " +
+                        found.take(4).joinToString(", ") { it.first } +
+                        ". Diga liga pra, e o nome completo.",
+                    long = true
+                )
+                else -> {
+                    pendingCall = found[0]
+                    speak(
+                        "Posso ligar pra ${found[0].first} agora, " +
+                            "senhor? Diga liga pra autorizar, ou " +
+                            "cancela.",
+                        long = true
+                    )
+                }
+            }
+            return
+        }
         if (command in setOf("para", "cancela", "chega", "silencio", "espera")) {
             interruptCurrent(openListen = true)
             return
@@ -2258,6 +2432,214 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         ) {
             openPanelRequest("notify")
             speak("Autorize o acesso a notificações na tela que abriu, senhor.")
+            return
+        }
+        // v31: acesso às coisas dele, guiado e autorizado.
+        if (command.contains("autorizar acessibilidade") ||
+            command.contains("autoriza a acessibilidade") ||
+            command.contains("liberar acessibilidade") ||
+            command.contains("agir nos aplicativos") ||
+            command.contains("agir nos apps")
+        ) {
+            openPanelRequest("accessibility")
+            speak(
+                "Abri a tela de acessibilidade, senhor. Toque em " +
+                    "Aplicativos instalados, depois JARVIS, e ligue. " +
+                    "É opcional: serve pra eu tocar e preencher " +
+                    "dentro dos apps quando você mandar.",
+                long = true
+            )
+            return
+        }
+        if (command.contains("liberar whatsapp") ||
+            command.contains("libera o whatsapp") ||
+            command.contains("acesso as mensagens") ||
+            command.contains("acesso ao whatsapp") ||
+            command.contains("autorizar mensagens")
+        ) {
+            if (PhoneControl.notificationAccessGranted(this)) {
+                speak(
+                    "Já tenho acesso às notificações, senhor. Diga " +
+                        "mensagens pra saber quem chamou, ou ler " +
+                        "mensagens pra eu ler o conteúdo.",
+                    long = true
+                )
+            } else {
+                openPanelRequest("notify")
+                speak(
+                    "Abri a tela de acesso a notificações, senhor. " +
+                        "Ligue o JARVIS uma vez e eu passo a ver " +
+                        "WhatsApp, Facebook, Messenger e Instagram " +
+                        "pelos avisos, sem bot e sem risco de ban. " +
+                        "Senha e código eu nunca leio.",
+                    long = true
+                )
+            }
+            return
+        }
+        val socialApp = listOf(
+            "whatsapp", "messenger", "facebook", "instagram",
+            "telegram", "discord"
+        ).firstOrNull { command.contains(it) }
+        if (command.contains("quem me chamou") ||
+            command.contains("quem chamou") ||
+            command == "mensagens" ||
+            command.contains("mensagens novas") ||
+            command.contains("tem mensagem")
+        ) {
+            if (!PhoneControl.notificationAccessGranted(this)) {
+                speak(
+                    "Ainda não tenho acesso às notificações, senhor. " +
+                        "Diga liberar WhatsApp que eu abro a tela " +
+                        "de autorização.",
+                    long = true
+                )
+            } else {
+                speak(Messages.summary(socialApp), long = true)
+            }
+            return
+        }
+        if (command.contains("ler mensagens") ||
+            command.contains("le as mensagens") ||
+            command.contains("ler a mensagem") ||
+            command.contains("o que ele falou") ||
+            command.contains("o que ela falou") ||
+            command.contains("o que falaram")
+        ) {
+            if (!PhoneControl.notificationAccessGranted(this)) {
+                speak(
+                    "Sem acesso às notificações ainda, senhor. " +
+                        "Diga liberar WhatsApp pra autorizar.",
+                    long = true
+                )
+            } else {
+                speak(Messages.readAloud(socialApp), long = true)
+            }
+            return
+        }
+        // Responder ditando: "responde dizendo X" / "responder
+        // no whatsapp dizendo X". Só prepara; envia no "envia".
+        val replyMatch = Regex(
+            "^(?:responde|responder)(?: no | na | pelo | pela )?" +
+                "(?:whatsapp|messenger|facebook|instagram|telegram)?" +
+                "\\s*(?:dizendo|falando|assim)\\s+(.+)$"
+        ).find(command)
+        if (replyMatch != null) {
+            val text = replyMatch.groupValues[1].trim()
+            val msg = Messages.latestReplyable(socialApp)
+            if (msg == null) {
+                speak(
+                    "Não achei conversa nova pra responder nas " +
+                        "notificações, senhor.",
+                    long = true
+                )
+            } else if (msg.replyAction == null) {
+                speak(
+                    "Essa conversa não deixa responder pelo aviso, " +
+                        "senhor. Diga abrir conversa que eu abro " +
+                        "no ${msg.app} pra você.",
+                    long = true
+                )
+            } else {
+                pendingReply = msg to text
+                speak(
+                    "Preparei pra ${msg.sender.ifBlank { "a conversa" }} " +
+                        "no ${msg.app}: \"$text\". Diga envia pra " +
+                        "mandar, ou cancela pra descartar.",
+                    long = true
+                )
+            }
+            return
+        }
+        if (command.contains("abrir conversa") ||
+            command.contains("abre a conversa")
+        ) {
+            val msg = Messages.latestReplyable(socialApp)
+            val ok = msg != null && Messages.openConversation(this, msg)
+            speak(
+                if (ok) "Conversa aberta no ${msg!!.app}, senhor."
+                else "Não achei conversa pra abrir, senhor."
+            )
+            return
+        }
+        if (socialApp != null &&
+            (command.contains("abrir") || command.contains("abre"))
+        ) {
+            val pkg = Messages.pkgForSpoken(socialApp)
+            val ok = pkg != null && Messages.openApp(this, pkg)
+            speak(
+                if (ok) "${socialApp.replaceFirstChar { it.uppercase() }} " +
+                    "aberto, senhor."
+                else "Não consegui abrir esse aplicativo, senhor."
+            )
+            return
+        }
+        if (command.contains("o que tem na tela") ||
+            command.contains("o que esta na tela") ||
+            command.contains("le a tela") ||
+            command.contains("ler a tela")
+        ) {
+            val svc = JarvisAccessibilityService.instance
+            if (svc == null) {
+                speak(
+                    "Acessibilidade desligada, senhor. Diga " +
+                        "autorizar acessibilidade pra ligar uma vez.",
+                    long = true
+                )
+            } else {
+                val texts = svc.screenTexts()
+                speak(
+                    if (texts.isEmpty()) "Não consegui ler a tela, senhor."
+                    else "Na tela tem: " +
+                        texts.take(12).joinToString("; ") + ".",
+                    long = true
+                )
+            }
+            return
+        }
+        val tapMatch = Regex("^(?:toca|tocar|aperta|apertar|clica|clicar)" +
+            "(?: no| na| em)?\\s+(.+)$").find(command)
+        if (tapMatch != null) {
+            val svc = JarvisAccessibilityService.instance
+            val label = tapMatch.groupValues[1].trim()
+            if (svc == null) {
+                speak(
+                    "Pra tocar dentro dos apps preciso da " +
+                        "acessibilidade, senhor. Diga autorizar " +
+                        "acessibilidade.",
+                    long = true
+                )
+            } else if (label.contains("enviar") ||
+                label.contains("manda")
+            ) {
+                // Enviar por toque também exige o "envia" dele:
+                // aqui ele já mandou tocar, então é a confirmação.
+                speak(
+                    if (svc.clickText(label)) "Toquei, senhor."
+                    else "Não achei esse botão na tela, senhor."
+                )
+            } else {
+                speak(
+                    if (svc.clickText(label)) "Toquei em $label, senhor."
+                    else "Não achei $label na tela, senhor."
+                )
+            }
+            return
+        }
+        if (command.contains("meus arquivos") ||
+            command.contains("abrir arquivos") ||
+            command.contains("abre os arquivos") ||
+            command.contains("meus downloads")
+        ) {
+            val opened = listOf(
+                "com.sec.android.app.myfiles",
+                "com.google.android.documentsui",
+                "com.android.documentsui"
+            ).any { Messages.openApp(this, it) }
+            speak(
+                if (opened) "Arquivos abertos, senhor."
+                else "Não achei o gerenciador de arquivos, senhor."
+            )
             return
         }
         if (command.contains("desliga o plantao") ||
@@ -3106,7 +3488,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private fun maybeAutoCheckUpdate() {
         if (!Prefs.updateAutoCheck(this)) return
         val last = Prefs.updateLastCheck(this)
-        if (System.currentTimeMillis() - last < 6 * 60 * 60 * 1000L) return // v18: confere a cada 6h
+        if (System.currentTimeMillis() - last < UPDATE_CHECK_MS) return // v31: a cada 15 min
         checkUpdate(announce = false)
     }
 

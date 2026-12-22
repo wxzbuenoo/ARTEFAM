@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Servidor do agente JARVIS (super IA, v30) — cérebro fora do celular.
+Servidor do agente JARVIS (super IA, v31) — cérebro fora do celular.
 
 Roda em qualquer lugar com Python 3 (PC de casa, Raspberry Pi, mini PC):
     JARVIS_TOKEN=um-segredo-so-do-lucas python3 jarvis_server.py
@@ -27,7 +27,7 @@ aqui via Edge Read Aloud v2, com cache em memória e em disco
 (voz_cache/ ao lado do script). O celular só toca o mp3: se a rede
 do aparelho bloquear o Edge, quem fala com a Microsoft é o notebook.
 
-v28: o servidor se ATUALIZA SOZINHO — na subida e a cada 6h busca a
+v28: o servidor se ATUALIZA SOZINHO — na subida e a cada 15 min busca a
 versão nova DESTE arquivo no repositório do Lucas (URL fixa no
 código, nada vindo de fora), valida (versão maior, compila, sobe em
 porta reserva e responde /health), guarda backup, troca só este
@@ -82,7 +82,7 @@ HOST = os.environ.get("JARVIS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("JARVIS_PORT", "8765"))
 LOCK = threading.Lock()  # só em volta de load/save/mutação da memória
 
-SERVER_VERSION = "30"
+SERVER_VERSION = "31"
 VERSION = int(SERVER_VERSION)
 STARTED_AT = time.monotonic()
 MAX_WORKERS = 5
@@ -125,6 +125,10 @@ SKILLS = [
     "ouvinte nativo no PC (segundo plano, modelo offline pt)",
     "cérebro local opcional (Ollama)",
     "autoevolução segura (aprende e propõe, mudança só com o sim)",
+    "ferramentas do PC (status, abrir programa/arquivo a pedido)",
+    "cálculo, pesquisa na web, timer com aviso falado no PC",
+    "mensagens do celular por notificação (resposta só com o envia dele)",
+    "ligação por voz com autorização na hora",
 ]
 
 
@@ -521,6 +525,67 @@ REGISTRY_LOCK = threading.Lock()
 _registry_seq = 0
 EXECUTOR = ThreadPoolExecutor(max_workers=MAX_WORKERS,
                               thread_name_prefix="jarvis-agente")
+
+# v31: "vários servidores igual nos filmes", sem custo: servidores
+# LÓGICOS no mesmo notebook, cada um com fila própria (executor
+# próprio), coordenador dividindo pedidos compostos. Preparado pra
+# depois ligar outra máquina de verdade na mesma rede: basta ela
+# rodar este servidor e entrar em JARVIS_NODES (nome=endereço);
+# hoje só este notebook aparece, sem fingir máquina que não existe.
+SERVIDORES = {
+    "Voz": "escuta, fala e conversa",
+    "Mensagens": "WhatsApp/Facebook/Messenger/Instagram por notificação",
+    "Artefam": "orçamentos, medidas e marcenaria",
+    "Pesquisa": "web, clima, cotações e cálculo",
+    "Celular": "telefone, apps, arquivos e PC",
+    "Segurança": "diagnóstico, cancelamento e limites",
+    "Tarefas": "memória, notas, timers e resumo",
+    "Cérebro": "perguntas e raciocínio",
+}
+_AGENTE_SERVIDOR = {
+    "Agente Voz": "Voz", "Agente Mensagens": "Mensagens",
+    "Agente Artefam": "Artefam", "Agente Clima": "Pesquisa",
+    "Agente Finanças": "Pesquisa", "Agente Pesquisa": "Pesquisa",
+    "Agente Celular": "Celular", "Agente PC": "Celular",
+    "Agente Segurança": "Segurança", "Agente Tarefas": "Tarefas",
+    "Agente Cérebro": "Cérebro", "Agente Gi": "Mensagens",
+    "Agente Coordenador": "Cérebro",
+}
+_EXECUTORES = {
+    nome: ThreadPoolExecutor(max_workers=2,
+                             thread_name_prefix=f"jarvis-{nome.lower()}")
+    for nome in SERVIDORES
+}
+
+
+def servidor_do_agente(agent):
+    return _AGENTE_SERVIDOR.get(agent, "Cérebro")
+
+
+def servidores_snapshot(entries=None):
+    if entries is None:
+        with REGISTRY_LOCK:
+            entries = [_public(e) for e in REGISTRY]
+    out = []
+    for nome, papel in SERVIDORES.items():
+        meus = [e for e in entries
+                if servidor_do_agente(e["agent"]) == nome]
+        out.append({
+            "nome": nome, "papel": papel, "maquina": "este notebook",
+            "rodando": sum(1 for e in meus if e["status"] == "rodando"),
+            "fila": sum(1 for e in meus if e["status"] == "na fila"),
+            "concluidas": sum(1 for e in meus
+                              if e["status"] == "concluída"),
+        })
+    # Outras máquinas dele na rede (quando existirem): só nome e
+    # endereço configurados, sem inventar status.
+    for item in os.environ.get("JARVIS_NODES", "").split(","):
+        if "=" in item:
+            nome, endereco = item.split("=", 1)
+            out.append({"nome": nome.strip(), "papel": "máquina na rede",
+                        "maquina": endereco.strip(), "rodando": 0,
+                        "fila": 0, "concluidas": 0})
+    return out
 FINISHED = ("concluída", "falhou", "cancelada")
 
 
@@ -543,6 +608,7 @@ def agents_snapshot():
             "running": counts["rodando"], "queued": counts["na fila"],
             "done": counts["concluída"], "failed": counts["falhou"],
             "cancelled": counts["cancelada"],
+            "servidores": servidores_snapshot(entries),
             "agents": entries[-20:]}
 
 
@@ -569,8 +635,9 @@ def agents_status_reply(which=False):
     if recent:
         reply += " Recentes: " + ", ".join(recent) + "."
     if which:
-        reply += (" Especialistas: Clima, Artefam, Finanças, Tarefas, "
-                  "Segurança, Gi e Cérebro.")
+        reply += (" Servidores lógicos neste notebook: " +
+                  ", ".join(SERVIDORES) +
+                  ", cada um com fila própria.")
     return reply
 
 
@@ -606,7 +673,8 @@ def classify(segment):
         return {"kind": "cancel", "agent": "Agente Segurança",
                 "label": "cancelamento"}
     if ("quantos agentes" in t or "status dos agentes" in t
-            or "quais agentes" in t or "agentes trabalhando" in t):
+            or "quais agentes" in t or "agentes trabalhando" in t
+            or t in ("agentes", "servidores", "quais servidores")):
         return {"kind": "status", "agent": "Agente Voz",
                 "label": "status dos agentes"}
     if re.search(r"\b(clima|temperatura|vai chover|previsao do tempo|"
@@ -659,6 +727,37 @@ def classify(segment):
     if re.search(r"\b(seguranca|celular seguro|senha segura)\b", t):
         return {"kind": "security", "agent": "Agente Segurança",
                 "label": "segurança"}
+    if re.search(r"\b(status do pc|como esta o pc|como esta o "
+                 r"notebook|status do notebook|memoria do pc|"
+                 r"espaco no pc)\b", t):
+        return {"kind": "pc_status", "agent": "Agente Celular",
+                "label": "status do PC"}
+    if re.match(r"(abre|abrir|inicia|iniciar) (o |a )?"
+                r"(promob|chrome|edge|calculadora|bloco de notas|"
+                r"explorador|spotify|whatsapp|excel|word|paint|"
+                r"obs|capcut|canva|arquivos|meus arquivos|downloads|"
+                r"documentos|area de trabalho)\b", t):
+        return {"kind": "open_program", "agent": "Agente Celular",
+                "label": "abrir no PC"}
+    if re.match(r"(abre|abrir) (o |a )?(arquivo|pasta) ", t):
+        return {"kind": "open_file", "agent": "Agente Celular",
+                "label": "arquivo do PC"}
+    if re.match(r"(calcula|calcular|quanto e|quanto da) "
+                r"[\d.,]+\s*(mais|menos|vezes|dividido|x|\+|-|\*|/)", t):
+        return {"kind": "calc", "agent": "Agente Cérebro",
+                "label": "cálculo"}
+    if re.match(r"(pesquisa|pesquisar|busca|buscar|procura|"
+                r"procurar) (na web |na internet )?", t):
+        return {"kind": "web_search", "agent": "Agente Pesquisa",
+                "label": "pesquisa na web"}
+    if re.search(r"\btimer\b", t) or re.match(
+            r"(me lembra|lembrete) (em|daqui a) \d+", t):
+        return {"kind": "timer", "agent": "Agente Tarefas",
+                "label": "timer"}
+    if re.search(r"\b(minha agenda|agenda de hoje|compromissos|"
+                 r"meus emails|meu email)\b", t):
+        return {"kind": "agenda", "agent": "Agente Tarefas",
+                "label": "agenda"}
     if re.match(r"(quem|qual|quais|quando|onde|por ?que|como|o que|"
                 r"explica|me explica|conta|me conta|fala sobre|"
                 r"me fala sobre|quanto e|significa)\b", t) \
@@ -729,6 +828,297 @@ def artefam_tool(text):
     return f"orçamento Artefam {fmt_num(area)} m²; falta o preço do metro"
 
 
+# ------------------------------------- ferramentas do PC (v31)
+# Sistema parecido/igual/melhor, com segurança: abrir programa e
+# arquivo só quando ele pede, lista conhecida de programas,
+# arquivo executável nunca abre por busca, nada apaga/move.
+# Dinheiro, mensagem pra terceiros e conta/permissão continuam
+# exigindo confirmação dele (não há ferramenta disso aqui).
+_AVISOS = []
+_AVISOS_LOCK = threading.Lock()
+
+
+def _avisar_depois(segundos, texto):
+    def _fire():
+        with _AVISOS_LOCK:
+            _AVISOS.append(texto)
+    threading.Timer(segundos, _fire).start()
+
+
+def drain_avisos():
+    with _AVISOS_LOCK:
+        out = list(_AVISOS)
+        _AVISOS.clear()
+        return out
+
+
+def pc_status_tool():
+    import platform
+    partes = [f"PC {platform.node() or 'notebook'}"]
+    up = int(time.monotonic() - STARTED_AT)
+    partes.append(f"servidor ligado há {up // 3600}h{(up % 3600) // 60:02d}")
+    try:
+        uso = shutil.disk_usage(str(Path.home()))
+        partes.append(
+            f"disco livre {uso.free / 1e9:.0f} de {uso.total / 1e9:.0f} GB")
+    except Exception:
+        pass
+    try:  # RAM no Windows, sem biblioteca externa
+        import ctypes
+
+        class _Mem(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong),
+                        ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong),
+                        ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong),
+                        ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong),
+                        ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        mem = _Mem()
+        mem.dwLength = ctypes.sizeof(_Mem)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(
+                ctypes.byref(mem)):
+            partes.append(
+                f"memória {mem.ullAvailPhys / 1e9:.1f} de "
+                f"{mem.ullTotalPhys / 1e9:.0f} GB livres")
+    except Exception:
+        pass
+    snap = agents_snapshot()
+    partes.append(f"agentes rodando {snap['running']}")
+    return "status do PC: " + "; ".join(partes)
+
+
+_PROGRAMAS = {
+    "promob": ["promob"],
+    "chrome": ["chrome", "google chrome"],
+    "edge": ["edge", "microsoft edge"],
+    "calculadora": ["calculadora", "calculator", "calc"],
+    "bloco de notas": ["bloco de notas", "notepad"],
+    "explorador": ["explorador", "explorador de arquivos", "arquivos"],
+    "spotify": ["spotify"],
+    "whatsapp": ["whatsapp"],
+    "excel": ["excel"],
+    "word": ["word"],
+    "paint": ["paint"],
+    "obs": ["obs", "obs studio"],
+    "capcut": ["capcut"],
+    "canva": ["canva"],
+}
+
+
+def _abrir_caminho(caminho):
+    if sys.platform.startswith("win"):
+        os.startfile(str(caminho))  # noqa: S606 - pedido dele
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(caminho)])
+    else:
+        subprocess.Popen(["xdg-open", str(caminho)])
+
+
+def open_program_tool(text):
+    t = norm(text)
+    alvo = re.sub(r"^(abre|abrir|inicia|iniciar)\s+(o\s+|a\s+)?", "",
+                  t).strip()
+    if alvo in ("arquivos", "meus arquivos", "downloads",
+                "documentos", "area de trabalho"):
+        pasta = {"downloads": "Downloads", "documentos": "Documents",
+                 "area de trabalho": "Desktop"}.get(alvo, "")
+        destino = Path.home() / pasta if pasta else Path.home()
+        if destino.exists():
+            _abrir_caminho(destino)
+            return f"pasta {alvo} aberta no PC"
+        raise ToolFailure(f"não achei a pasta {alvo} no PC")
+    nome = None
+    for canonico, apelidos in _PROGRAMAS.items():
+        if alvo == canonico or alvo in apelidos:
+            nome = canonico
+            break
+    if nome is None:
+        raise ToolFailure(
+            "esse programa não está na minha lista segura do PC; "
+            "posso abrir promob, chrome, edge, calculadora, "
+            "explorador, spotify, whatsapp, excel, word, paint, "
+            "obs, capcut e canva")
+    # 1) atalho do Menu Iniciar / Área de Trabalho com esse nome
+    bases = [Path.home() / "AppData/Roaming/Microsoft/Windows/"
+             "Start Menu/Programs",
+             Path.home() / "Desktop",
+             Path.home() / "OneDrive/Desktop"]
+    for base in bases:
+        if not base.exists():
+            continue
+        for atalho in base.rglob("*.lnk"):
+            if nome in norm(atalho.stem):
+                _abrir_caminho(atalho)
+                return f"{nome} aberto no PC"
+    # 2) executável conhecido no PATH
+    exe = shutil.which(nome) or shutil.which(
+        {"calculadora": "calc", "bloco de notas": "notepad",
+         "explorador": "explorer"}.get(nome, nome))
+    if exe:
+        subprocess.Popen([exe])
+        return f"{nome} aberto no PC"
+    raise ToolFailure(f"não achei o {nome} instalado neste PC")
+
+
+def open_file_tool(text):
+    t = norm(text)
+    alvo = re.sub(r"^(abre|abrir)\s+(o\s+|a\s+)?(arquivo\s+|pasta\s+)?",
+                  "", t).strip()
+    if len(alvo) < 3:
+        raise ToolFailure("diga o nome do arquivo que eu procuro")
+    pastas = [Path.home() / p for p in
+              ("Desktop", "Documents", "Downloads",
+               "OneDrive/Desktop", "OneDrive/Documents")]
+    achados = []
+    for base in pastas:
+        if not base.exists():
+            continue
+        for caminho in base.rglob("*"):
+            if len(achados) >= 8:
+                break
+            if caminho.is_file() and alvo in norm(caminho.stem):
+                if caminho.suffix.lower() in (
+                        ".exe", ".bat", ".ps1", ".msi", ".scr",
+                        ".vbs", ".js", ".jar"):
+                    continue  # executável nunca abre por busca
+                achados.append(caminho)
+    if not achados:
+        raise ToolFailure(
+            f"não achei arquivo com {alvo} na área de trabalho, "
+            "documentos e downloads")
+    if len(achados) > 1:
+        nomes = "; ".join(c.name for c in achados[:4])
+        return f"achei mais de um: {nomes}; diga o nome completo"
+    _abrir_caminho(achados[0])
+    return f"arquivo {achados[0].name} aberto no PC"
+
+
+def calc_tool(text):
+    """Conta segura (AST, só números e + - * / % ** parênteses)."""
+    import ast
+    import operator
+    t = norm(text)
+    t = re.sub(r"^(calcula|calcular|quanto e|quanto da)\s+", "", t)
+    t = (t.replace("vezes", "*").replace("dividido por", "/")
+         .replace("mais", "+").replace("menos", "-")
+         .replace("x", "*").replace(",", "."))
+    expr = re.sub(r"[^0-9.+\-*/%() ]", "", t).strip()
+    if not re.search(r"\d\s*[-+*/%]\s*\d", expr):
+        raise ToolFailure("não entendi a conta")
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub,
+           ast.Mult: operator.mul, ast.Div: operator.truediv,
+           ast.Mod: operator.mod, ast.Pow: operator.pow,
+           ast.USub: operator.neg, ast.UAdd: operator.pos}
+
+    def ev(node):
+        if isinstance(node, ast.Expression):
+            return ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(
+                node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in ops:
+            return ops[type(node.op)](ev(node.left), ev(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in ops:
+            return ops[type(node.op)](ev(node.operand))
+        raise ToolFailure("conta fora do que eu faço com segurança")
+
+    try:
+        valor = ev(ast.parse(expr, mode="eval"))
+    except ToolFailure:
+        raise
+    except Exception:
+        raise ToolFailure("não consegui fazer essa conta")
+    if isinstance(valor, float) and valor.is_integer():
+        valor = int(valor)
+    return f"conta: {expr} = {fmt_num(valor) if isinstance(valor, float) else valor}"
+
+
+def web_search_tool(text):
+    """Pesquisa na web sem chave (DuckDuckGo lite), 1º resultado."""
+    t = re.sub(r"^(pesquisa|pesquisar|busca|buscar|procura|procurar)"
+               r"\s+(na web\s+|na internet\s+)?(sobre\s+)?", "",
+               norm(text)).strip()
+    if len(t) < 3:
+        raise ToolFailure("diga o que eu pesquiso")
+    url = ("https://lite.duckduckgo.com/lite/?q=" +
+           urllib.parse.quote(t))
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "Mozilla/5.0 jarvis"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            html = r.read().decode("utf-8", "ignore")
+    except Exception:
+        raise ToolFailure("pesquisa na web falhou agora")
+    import html as _html
+    trechos = re.findall(
+        r'class=[\'"]result-snippet[\'"][^>]*>(.*?)</td>', html, re.S)
+    limpos = []
+    for trecho in trechos[:2]:
+        texto = re.sub(r"<[^>]+>", " ", trecho)
+        texto = re.sub(r"\s+", " ", _html.unescape(texto)).strip()
+        if texto:
+            limpos.append(texto[:220])
+    if not limpos:
+        raise ToolFailure("não achei resultado pra isso na web")
+    return "pesquisa: " + " ".join(limpos)
+
+
+def timer_tool(text):
+    t = norm(text)
+    m = re.search(r"(\d+)\s*(segundo|minuto|hora)", t)
+    if not m:
+        raise ToolFailure("diga o tempo, tipo timer de 5 minutos")
+    qtd = int(m.group(1))
+    mult = {"segundo": 1, "minuto": 60, "hora": 3600}[m.group(2)]
+    if qtd * mult > 12 * 3600:
+        raise ToolFailure("timer máximo de 12 horas")
+    resto = re.sub(r".*?(timer|lembra|lembrete)\s+(de\s+|em\s+)?"
+                   r"\d+\s*(segundos?|minutos?|horas?)\s*(de\s+|pra\s+)?",
+                   "", t).strip()
+    aviso = (f"Senhor, lembrete: {resto}." if resto
+             else "Senhor, o timer acabou.")
+    _avisar_depois(qtd * mult, aviso)
+    return f"timer de {qtd} {m.group(2)}{'s' if qtd > 1 else ''} ligado"
+
+
+def agenda_tool():
+    """Agenda quando conectada: arquivo agenda.ics ao lado do
+    servidor ou JARVIS_ICS_URL. Sem conectar, fala a verdade."""
+    fonte = os.environ.get("JARVIS_ICS_URL", "").strip()
+    ics = HERE / "agenda.ics"
+    texto = ""
+    try:
+        if fonte:
+            req = urllib.request.Request(
+                fonte, headers={"User-Agent": "jarvis"})
+            with urllib.request.urlopen(req, timeout=12) as r:
+                texto = r.read().decode("utf-8", "ignore")
+        elif ics.exists():
+            texto = ics.read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        raise ToolFailure("não consegui ler a agenda conectada")
+    if not texto:
+        return ("agenda ainda não conectada aqui, senhor; conecte "
+                "o Google Calendar com a Gi ou deixe o arquivo "
+                "agenda.ics ao lado do servidor que eu leio")
+    hoje = datetime.now().strftime("%Y%m%d")
+    eventos = []
+    for bloco in texto.split("BEGIN:VEVENT")[1:]:
+        ini = re.search(r"DTSTART[^:]*:(\d{8})T?(\d{4})?", bloco)
+        titulo = re.search(r"SUMMARY[^:]*:(.+)", bloco)
+        if ini and ini.group(1) == hoje and titulo:
+            hora = ini.group(2) or ""
+            quando = (f"{hora[:2]}:{hora[2:]} " if hora else "")
+            eventos.append(quando + titulo.group(1).strip())
+    if not eventos:
+        return "agenda de hoje livre, sem eventos"
+    return "agenda de hoje: " + "; ".join(eventos[:5])
+
+
+
 def dispatch(subtask, context="", snapshot=None):
     """Executa uma subtarefa no agente especialista. Devolve fragmento."""
     if subtask.get("fn") is not None:
@@ -795,6 +1185,20 @@ def dispatch(subtask, context="", snapshot=None):
         if mem["notes"]:
             parts.append("última anotação: " + mem["notes"][-1])
         return "resumo: " + "; ".join(parts)
+    if kind == "pc_status":
+        return pc_status_tool()
+    if kind == "open_program":
+        return open_program_tool(text)
+    if kind == "open_file":
+        return open_file_tool(text)
+    if kind == "calc":
+        return calc_tool(text)
+    if kind == "web_search":
+        return web_search_tool(text)
+    if kind == "timer":
+        return timer_tool(text)
+    if kind == "agenda":
+        return agenda_tool()
     if kind == "status":
         return agents_status_reply(which="quais agentes" in t)
     if kind == "cancel":
@@ -863,7 +1267,9 @@ def run_subtasks(subtasks, context="", snapshot=None,
                 break
             REGISTRY.remove(old)
     for entry, sub in zip(entries, subtasks):
-        entry["_future"] = EXECUTOR.submit(
+        executor = _EXECUTORES.get(
+            servidor_do_agente(sub["agent"]), EXECUTOR)
+        entry["_future"] = executor.submit(
             _run_entry, entry, sub, context, snapshot)
     overall_deadline = time.monotonic() + timeout * 4 + 30
     while True:
@@ -937,9 +1343,10 @@ def ask(text, context=""):
             reply = "Nenhum agente rodando ou na fila, senhor."
         agent, results = "Agente Segurança", []
     elif ("quantos agentes" in t or "status dos agentes" in t
-          or "quais agentes" in t or "agentes trabalhando" in t) \
+          or "quais agentes" in t or "agentes trabalhando" in t
+          or t in ("agentes", "servidores", "quais servidores")) \
             and not split_composite(text):
-        reply = agents_status_reply(which="quais agentes" in t)
+        reply = agents_status_reply(which=True)
         agent, results = "Agente Voz", []
     else:
         subtasks = split_composite(text)
@@ -1413,7 +1820,7 @@ def voice_mp3(text, perfil_id=None):
 UPDATE_URL = ("https://raw.githubusercontent.com/wxzbuenoo/ARTEFAM"
               "/main/jarvis-android/server/jarvis_server.py")
 UPDATE_INTERVAL_S = int(os.environ.get(
-    "JARVIS_AUTO_UPDATE_INTERVAL_S", str(6 * 3600)))
+    "JARVIS_AUTO_UPDATE_INTERVAL_S", str(15 * 60)))  # v31: 15 min (era 6h)
 UPDATE_START_DELAY_S = int(os.environ.get(
     "JARVIS_AUTO_UPDATE_DELAY_S", "20"))
 UPDATE_HEALTH_TIMEOUT_S = int(os.environ.get(
@@ -1726,7 +2133,7 @@ def _auto_update_loop():
 def update_status():
     state = _update_state()
     return {"enabled": auto_update_enabled(),
-            "interval_hours": UPDATE_INTERVAL_S // 3600,
+            "interval_minutes": UPDATE_INTERVAL_S // 60,
             "last_check": state.get("last_check"),
             "last_result": state.get("last_result"),
             "last_update": state.get("last_update")}
@@ -2019,7 +2426,10 @@ function conferirServidor() {
     servidorOk = true;
     document.getElementById("status").textContent =
       "servidor v" + h.version + " online · agentes trabalhando: " +
-      h.agents_running + " · voz " + (h.voz || "") +
+      h.agents_running +
+      ((h.servidores || []).filter(function (s) { return s.rodando > 0; })
+        .map(function (s) { return " · " + s.nome; }).join("")) +
+      " · voz " + (h.voz || "") +
       " · ouvinte PC: " + (h.ouvinte_pc && h.ouvinte_pc.ouvindo
         ? "ouvindo em segundo plano" : "desligado (arquivo 7)");
     if (estado === "reconectando") porEstado("esperando");
@@ -2304,6 +2714,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "voz": VOICE_PROFILES[current_voice_profile()]["rotulo"],
                 "voz_perfil": current_voice_profile(),
                                     "ouvinte_pc": listener_status(),
+                                    "servidores": snap["servidores"],
                                     "auto_update": auto_update_enabled(),
                                     "skills": SKILLS})
         if path == "/status":
@@ -2318,8 +2729,13 @@ class Handler(BaseHTTPRequestHandler):
                 "agents_running": snap["running"],
                 "agents_queued": snap["queued"],
                 "uptime_s": int(time.monotonic() - STARTED_AT),
+                "servidores": snap["servidores"],
                 "auto_update": update_status(),
                 "skills": SKILLS})
+        if path == "/avisos":
+            if not self._authorized():
+                return self._send(401, {"error": "unauthorized"})
+            return self._send(200, {"avisos": drain_avisos()})
         if path == "/agents":
             if not self._authorized():
                 return self._send(401, {"error": "unauthorized"})

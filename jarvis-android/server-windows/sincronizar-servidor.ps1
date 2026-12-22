@@ -1,7 +1,14 @@
-# Sincroniza o servidor JARVIS do pacote extraido para a pasta
-# instalada e garante que o processo rodando e a versao nova.
-# Preserva token, memoria e cache: so sobrescreve codigo e scripts.
-# Nunca mostra o token. Saida 0 = servidor novo online.
+# Sincroniza o JARVIS do pacote extraido para a pasta instalada
+# e garante servidor + ouvinte rodando na versao nova.
+# Preserva token, memoria e cache: so sobrescreve codigo/scripts.
+# Nunca mostra o token. Saida 0 = tudo online na versao alvo.
+#
+# v31 (correcao do "nao atualizou"): PARA os processos antes de
+# copiar (arquivo em uso nao copia e o erro era engolido em
+# silencio), copia SEMPRE, confere o hash de cada arquivo depois
+# da copia e FALHA ALTO em portugues se algo nao copiar.
+# Qualquer arquivo do pacote (4/5/7/8/icone) chama este sync,
+# entao qualquer um atualiza servidor, ouvinte e atalhos.
 param(
   [string]$PacoteDir = $PSScriptRoot,
   [string]$Destino = (Join-Path $env:USERPROFILE 'JARVIS-Servidor'),
@@ -11,11 +18,18 @@ $ErrorActionPreference = 'Continue'
 $Porta = 8765
 $Saude = "http://127.0.0.1:$Porta/health"
 
-function Versao-Arquivo([string]$Caminho) {
+function Versao-Arquivo([string]$Caminho, [string]$Padrao) {
   if (-not (Test-Path -LiteralPath $Caminho)) { return 0 }
-  $m = Select-String -LiteralPath $Caminho -Pattern '^SERVER_VERSION\s*=\s*"(\d+)"' | Select-Object -First 1
+  $m = Select-String -LiteralPath $Caminho -Pattern $Padrao |
+    Select-Object -First 1
   if ($m) { return [int]$m.Matches[0].Groups[1].Value }
   return 0
+}
+function Versao-Servidor([string]$Caminho) {
+  Versao-Arquivo $Caminho '^SERVER_VERSION\s*=\s*"(\d+)"'
+}
+function Versao-Ouvinte([string]$Caminho) {
+  Versao-Arquivo $Caminho '^OUVINTE_VERSION\s*=\s*"(\d+)"'
 }
 
 function Versao-Rodando {
@@ -27,18 +41,35 @@ function Versao-Rodando {
   } catch { return -1 }
 }
 
-function Garantir-Icone {
-  # Icone JARVIS na Area de Trabalho/Menu Iniciar, uma vez so.
-  # Melhor esforco: nunca derruba a sincronizacao.
+function Parar-Jarvis {
+  # Para servidor, ouvinte e os loops .bat que religariam os dois.
+  # Sem isso o Windows nao deixa sobrescrever o .py em uso.
+  Get-CimInstance Win32_Process |
+    Where-Object {
+      $_.ProcessId -ne $PID -and $_.CommandLine -and (
+        $_.CommandLine -like '*jarvis_server.py*' -or
+        $_.CommandLine -like '*jarvis_ouvinte.py*' -or
+        $_.CommandLine -like '*JARVIS-Servidor*iniciar-jarvis.bat*' -or
+        $_.CommandLine -like '*JARVIS-Servidor*iniciar-ouvinte.bat*')
+    } |
+    ForEach-Object {
+      Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+  Start-Sleep -Seconds 2
+}
+
+function Ligar-OuvinteEAtalhos {
+  $ouv = Join-Path $Destino 'iniciar-ouvinte-oculto.vbs'
+  if (Test-Path -LiteralPath $ouv) {
+    Start-Process wscript.exe -ArgumentList ('"' + $ouv + '"')
+  }
+  # Atalhos JARVIS (Area de Trabalho + Menu Iniciar): recria
+  # sempre, pra apontarem pro codigo novo. Melhor esforco.
   try {
-    $atalho = Join-Path ([Environment]::GetFolderPath('Desktop')) 'JARVIS.lnk'
-    if (Test-Path -LiteralPath $atalho) { return }
-    foreach ($dir in @($PacoteDir, $Destino)) {
-      $criar = Join-Path $dir 'criar-atalhos-jarvis.ps1'
-      if (Test-Path -LiteralPath $criar) {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $criar -PacoteDir $dir -Destino $Destino | Out-Null
-        return
-      }
+    $criar = Join-Path $Destino 'criar-atalhos-jarvis.ps1'
+    if (Test-Path -LiteralPath $criar) {
+      & powershell -NoProfile -ExecutionPolicy Bypass -File $criar `
+        -PacoteDir $Destino -Destino $Destino | Out-Null
     }
   } catch { }
 }
@@ -49,48 +80,83 @@ if (-not (Test-Path -LiteralPath (Join-Path $Destino 'token.txt'))) {
   exit 2
 }
 
-$verPacote = Versao-Arquivo (Join-Path $PacoteDir 'jarvis_server.py')
-$verInstalada = Versao-Arquivo (Join-Path $Destino 'jarvis_server.py')
+$verPacote = Versao-Servidor (Join-Path $PacoteDir 'jarvis_server.py')
+$verInstalada = Versao-Servidor (Join-Path $Destino 'jarvis_server.py')
 $alvo = [Math]::Max($verPacote, $verInstalada)
 if ($alvo -le 0) {
   Write-Host 'Nao consegui ler a versao do servidor no pacote nem na instalacao.'
   Write-Host 'Extraia o zip de novo e rode este arquivo de dentro da pasta extraida.'
   exit 2
 }
-
-# Pacote mais novo que a instalacao: copia codigo e scripts.
-# Token, memoria e cache ficam intactos (nao sao tocados).
-# Se a instalacao ja e mais nova (autoatualizacao), nao rebaixa.
-if ($verPacote -gt $verInstalada) {
-  Write-Host "Atualizando o servidor instalado: versao $verInstalada -> $verPacote..."
-  $arquivos = @('jarvis_server.py', 'iniciar-jarvis.bat', 'iniciar-oculto.vbs',
-    'detectar-python.ps1', 'sincronizar-servidor.ps1',
-    '4-TESTAR-E-LIGAR-JARVIS.bat', '5-ABRIR-PAINEL-JARVIS.bat',
-    '6-PAINEL-AO-LIGAR-O-PC.bat', 'jarvis_ouvinte.py',
-    'iniciar-ouvinte.bat', 'iniciar-ouvinte-oculto.vbs',
-    '7-LIGAR-OUVINTE-PC.bat', '8-COLOCAR-JARVIS-NA-TELA.bat',
-    'abrir-jarvis.ps1', 'criar-atalhos-jarvis.ps1',
-    'jarvis-icone.ico', 'jarvis-icone.ico.b64')
-  foreach ($a in $arquivos) {
-    $origem = Join-Path $PacoteDir $a
-    if (Test-Path -LiteralPath $origem) {
-      Copy-Item -LiteralPath $origem -Destination (Join-Path $Destino $a) -Force
-    }
-  }
-}
-
+$mesmaPasta = ([IO.Path]::GetFullPath($PacoteDir).TrimEnd('\') -eq
+               [IO.Path]::GetFullPath($Destino).TrimEnd('\'))
 $rodando = Versao-Rodando
-if (-not $ForcarReinicio -and $rodando -ge $alvo) {
+
+# Atalho do icone / pasta instalada: ja esta tudo na versao alvo
+# e rodando -> so garante ouvinte + atalhos, sem reiniciar a toa.
+if ($mesmaPasta -and -not $ForcarReinicio -and $rodando -ge $alvo) {
   Write-Host "Servidor JARVIS versao $rodando ja esta online."
-  Garantir-Icone
+  Ligar-OuvinteEAtalhos
   exit 0
 }
-if ($rodando -ge 0 -and $rodando -lt $alvo) {
-  Write-Host "O servidor rodando ainda e a versao $rodando. Reiniciando na versao $alvo..."
-} elseif ($rodando -lt 0) {
-  Write-Host "Servidor parado. Ligando a versao $alvo..."
+
+# ---- Copia de verdade: para, copia tudo, confere hash ----
+# Servidor/ouvinte so copiam se o pacote nao for mais velho que o
+# instalado (autoatualizacao pode ter adiantado a instalacao);
+# scripts e atalhos copiam sempre.
+$ouvPacote = Versao-Ouvinte (Join-Path $PacoteDir 'jarvis_ouvinte.py')
+$ouvInstalado = Versao-Ouvinte (Join-Path $Destino 'jarvis_ouvinte.py')
+$arquivos = @('iniciar-jarvis.bat', 'iniciar-oculto.vbs',
+  'detectar-python.ps1', 'sincronizar-servidor.ps1',
+  '4-TESTAR-E-LIGAR-JARVIS.bat', '5-ABRIR-PAINEL-JARVIS.bat',
+  '6-PAINEL-AO-LIGAR-O-PC.bat',
+  'iniciar-ouvinte.bat', 'iniciar-ouvinte-oculto.vbs',
+  '7-LIGAR-OUVINTE-PC.bat', '8-COLOCAR-JARVIS-NA-TELA.bat',
+  'abrir-jarvis.ps1', 'criar-atalhos-jarvis.ps1',
+  'jarvis-icone.ico', 'jarvis-icone.ico.b64')
+if ($verPacote -ge $verInstalada) { $arquivos += 'jarvis_server.py' }
+if ($ouvPacote -ge $ouvInstalado) { $arquivos += 'jarvis_ouvinte.py' }
+
+if (-not $mesmaPasta) {
+  Write-Host "Atualizando o JARVIS instalado para a versao $alvo..."
+  Write-Host 'Parando servidor e ouvinte pra copiar sem erro...'
+  Parar-Jarvis
+  $falhas = @()
+  foreach ($a in $arquivos) {
+    $origem = Join-Path $PacoteDir $a
+    $destinoArq = Join-Path $Destino $a
+    if (-not (Test-Path -LiteralPath $origem)) { continue }
+    try {
+      Copy-Item -LiteralPath $origem -Destination $destinoArq `
+        -Force -ErrorAction Stop
+    } catch {
+      $falhas += "$a (nao copiou: $($_.Exception.Message))"
+      continue
+    }
+    $h1 = (Get-FileHash -LiteralPath $origem -Algorithm SHA256).Hash
+    $h2 = (Get-FileHash -LiteralPath $destinoArq -Algorithm SHA256).Hash
+    if ($h1 -ne $h2) { $falhas += "$a (copia diferente do pacote)" }
+  }
+  if ($falhas.Count -gt 0) {
+    Write-Host ''
+    Write-Host '============================================================'
+    Write-Host ' NAO CONSEGUI ATUALIZAR estes arquivos:'
+    $falhas | ForEach-Object { Write-Host "  - $_" }
+    Write-Host ' Feche o painel do JARVIS, espere 10 segundos e rode'
+    Write-Host ' este arquivo de novo. Se repetir, manda foto DESTA'
+    Write-Host ' tela pra Gi. Nao tem token nela.'
+    Write-Host '============================================================'
+    exit 1
+  }
+  $verDepois = Versao-Servidor (Join-Path $Destino 'jarvis_server.py')
+  if ($verDepois -lt $alvo) {
+    Write-Host "O servidor instalado ficou na versao $verDepois, alvo era $alvo."
+    Write-Host 'Manda foto DESTA tela pra Gi. Nao tem token nela.'
+    exit 1
+  }
+  Write-Host "Arquivos copiados e conferidos (servidor versao $verDepois)."
 } else {
-  Write-Host "Reiniciando o servidor versao $alvo..."
+  Parar-Jarvis
 }
 
 # Python real pelo caminho absoluto (nunca o atalho da Microsoft Store).
@@ -121,12 +187,6 @@ if (-not $py) {
 Set-Content -LiteralPath $caminhoPy -Value $py -Encoding ascii
 Write-Host "Python: $py"
 
-# Para o processo antigo (e o loop iniciar-jarvis, pra nao religa-lo).
-Get-CimInstance Win32_Process |
-  Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*jarvis_server.py*' -or $_.CommandLine -like '*JARVIS-Servidor*iniciar-jarvis.bat*') } |
-  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-Start-Sleep -Seconds 2
-
 $token = (Get-Content -LiteralPath (Join-Path $Destino 'token.txt') -Raw).Trim()
 $env:JARVIS_TOKEN = $token
 $env:JARVIS_HOST = '127.0.0.1'
@@ -144,13 +204,8 @@ while ((Get-Date) -lt $limite) {
   $v = Versao-Rodando
   if ($v -ge $alvo) {
     Write-Host "SERVIDOR ONLINE neste notebook, versao $v."
-    # Ouvinte nativo (v30): escuta em segundo plano sem a aba.
-    # Se ja estiver rodando, a trava dele faz esta copia sair.
-    $ouv = Join-Path $Destino 'iniciar-ouvinte-oculto.vbs'
-    if (Test-Path -LiteralPath $ouv) {
-      Start-Process wscript.exe -ArgumentList ('"' + $ouv + '"')
-    }
-    Garantir-Icone
+    Ligar-OuvinteEAtalhos
+    Write-Host 'Ouvinte em segundo plano ligado e atalhos conferidos.'
     exit 0
   }
 }

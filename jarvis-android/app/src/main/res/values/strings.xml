@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Permite ao JARVIS, só quando você mandar por voz, ler o que está na tela, tocar em botões pelo nome e preencher campos de mensagem. Ele nunca envia nada sozinho e nunca lê senha ou código.</string>
+</resources>

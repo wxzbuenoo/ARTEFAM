@@ -59,6 +59,27 @@ class JarvisNotificationListener : NotificationListenerService() {
             listOf(app, title, text).filter { it.isNotBlank() }
                 .joinToString(": ")
         )
+        // v31: central de mensagens (WhatsApp/Facebook/Messenger/
+        // Instagram...) com a ação oficial de responder da
+        // notificação. Conteúdo só é lido quando ele pede.
+        if (Messages.isSocial(pkg)) {
+            val reply = notification.actions?.firstOrNull { a ->
+                a.remoteInputs?.isNotEmpty() == true
+            }
+            val big = extras.getCharSequence("android.bigText")
+                ?.toString().orEmpty()
+            Messages.add(
+                Messages.Msg(
+                    app = Messages.appName(pkg, app),
+                    pkg = pkg,
+                    sender = title,
+                    text = big.ifBlank { text },
+                    at = sbn.postTime,
+                    openIntent = notification.contentIntent,
+                    replyAction = reply
+                )
+            )
+        }
 
         if (!Prefs.notifyInstant(this)) return
         // Anti-spam: mesma conversa/app em 25s não repete o aviso.
