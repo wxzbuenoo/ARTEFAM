@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ULTRON v1 — recriado do zero a pedido do Lu (2026-12-22).
+ULTRON v2 — recriado do zero a pedido do Lu (2026-12-22).
 
 Simples de proposito, depois de dois dias de cabeca quente:
 UM arquivo so no notebook faz tudo — ouve em segundo plano,
@@ -17,7 +17,9 @@ Depois de acordar, conversa continua por 45 s sem repetir o nome,
 igual uma ligacao. So age depois de ouvir o nome.
 
 Cerebro: comandos locais na hora (hora, versao, notas, conta);
-pergunta livre vai pra nuvem gratuita (Kilo, reserva Pollinations).
+pergunta livre vai pra cascata gratuita sem chave (OVH rodando
+modelos, Grex, Kilo, TokenZero, Pollinations, LLM7) com cooldown
+por provedor e cache: um limite nao derruba o cerebro.
 Voz: Edge neural Antonio grave (filme), catalogo por voz.
 Seguranca: mensagem/ligacao/dinheiro so prepara e pede o sim dele;
 nada de resposta pronta em prova; token local protege /ask e /voz.
@@ -38,6 +40,7 @@ import sys
 import threading
 import time
 import unicodedata
+import http.client
 import urllib.parse
 import urllib.request
 import uuid
@@ -46,7 +49,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1"
+VERSION = "2"
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("ULTRON_PORT", "8777"))
 MODELO_DIR = HERE / "modelo-voz"
@@ -145,10 +148,11 @@ def memoria():
             d.setdefault("fatos", [])
             d.setdefault("historico", [])
             d.setdefault("notas", [])
+            d.setdefault("cache", {})
             return d
     except (OSError, ValueError):
         pass
-    return {"fatos": [], "historico": [], "notas": []}
+    return {"fatos": [], "historico": [], "notas": [], "cache": {}}
 
 
 def salvar_memoria(d):
@@ -164,7 +168,11 @@ def salvar_memoria(d):
 # acordam; "outro" so acorda sozinho ou com comando de verdade,
 # nunca em "outro dia/lado/ano..." (conversa comum).
 RE_FORTE = re.compile(
-    r"^(ultron|utron|ultrons|o trono|ultra|outrom|ultram)\b\s*(.*)$")
+    r"^(ultron|utron|ultrons|o trono|ultra|outrom|ultram|ultrao)"
+    r"\b\s*(.*)$")
+# Variantes fracas medidas no notebook ("o mundo", "o tron"): so
+# acordam com comando plausivel depois, nunca sozinhas.
+RE_FRACO = re.compile(r"^(o mundo|o tron|outron)\b\s*(.*)$")
 RE_OUTRO = re.compile(r"^outro\b\s*(.*)$")
 OUTRO_COMUM = ("dia", "lado", "ano", "mes", "lugar", "jeito", "nome",
                "numero", "telefone", "cliente", "movel", "quarto",
@@ -177,7 +185,9 @@ COMANDO_INICIO = (
     "revisao", "versao", "servidor", "status", "comandos", "voz",
     "quais", "testa", "usa", "manda", "prepara", "verifica",
     "conta", "explica", "traduz", "soma", "tira", "multiplica",
-    "divide", "raiz", "me fala", "fala", "diz", "conta uma")
+    "divide", "raiz", "me fala", "fala", "diz", "conta uma",
+    "ta funcionando", "esta funcionando", "como esta", "quem e",
+    "o que e", "me conta", "boa noite", "bom dia", "boa tarde")
 
 
 def _comando_plausivel(resto):
@@ -194,6 +204,12 @@ def detectar(texto, acordado=False):
     if m:
         resto = m.group(2).strip()
         return ("comando", resto) if len(resto) >= 2 else ("acordou", "")
+    m = RE_FRACO.match(t)
+    if m:
+        resto = m.group(2).strip()
+        if resto and _comando_plausivel(resto):
+            return ("comando", resto)
+        return ("ignorar", "")
     m = RE_OUTRO.match(t)
     if m:
         resto = m.group(1).strip()
@@ -244,51 +260,142 @@ def _post_json(url, body, timeout=25):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
+# Cascata gratuita sem chave/conta (Lu 22/12: "troca para outro
+# que nao tem limite"). Nenhum provedor gratuito e infinito; a
+# soma deles e: OVH 2 req/min POR MODELO (rodando 8 modelos =
+# ~16/min no IP do notebook), Grex auto:free, Kilo 200/h por IP,
+# TokenZero 10/h, Pollinations e LLM7 de reserva. Cooldown por
+# provedor no 429/erro e cache de respostas: na pratica, sem
+# limite pro uso por voz. Testado 22/12: Grex respondeu pt-BR
+# curto (instavel, por isso retry+cascata); OVH/Kilo/LLM7 estavam
+# no limite no IP compartilhado da VM, mas o notebook tem IP
+# proprio.
+_CEREBRO_COOLDOWN = {}
+_CEREBRO_ULTIMO = {"provedor": "", "quando": 0}
+_OVH_MODELOS = ("Meta-Llama-3_3-70B-Instruct", "gpt-oss-20b",
+                "gpt-oss-120b", "Qwen3.5-9B",
+                "Mistral-Small-3.2-24B-Instruct-2506",
+                "Olala-v1.0-mini-7A1B")
+_ovh_idx = [0]
+
+
+def _extrair_texto(d):
+    try:
+        c = d["choices"][0]["message"]["content"]
+    except Exception:
+        return None
+    if isinstance(c, list):
+        c = " ".join(x.get("text", "") for x in c
+                     if isinstance(x, dict))
+    if isinstance(c, str) and c.strip():
+        # tira raciocinio vazado de modelo thinking
+        c = re.sub(r"<think>.*?</think>", "", c, flags=re.S)
+        return _encurtar(c)
+    return None
+
+
+def _tentar(nome, url, body, headers=None, timeout=22, retry=0):
+    if _CEREBRO_COOLDOWN.get(nome, 0) > time.time():
+        return None
+    for tentativa in range(retry + 1):
+        try:
+            req = urllib.request.Request(
+                url, data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json",
+                         "User-Agent": "ultron", **(headers or {})})
+            try:
+                with urllib.request.urlopen(req,
+                                            timeout=timeout) as r:
+                    bruto = r.read()
+            except http.client.IncompleteRead as inc:
+                bruto = inc.partial or b""
+            texto = _extrair_texto(
+                json.loads(bruto.decode("utf-8", "replace")))
+            if texto and re.search(
+                    r"nao (e possivel|posso|tenho informac)",
+                    normalizar(texto)):
+                raise RuntimeError("recusa vazia do modelo")
+            if texto:
+                _CEREBRO_ULTIMO.update(provedor=nome,
+                                       quando=int(time.time()))
+                log(f"cerebro: {nome} respondeu.")
+                return texto
+            raise RuntimeError("resposta vazia")
+        except Exception as exc:
+            codigo = getattr(exc, "code", None)
+            espera = 300 if codigo == 429 else 45
+            _CEREBRO_COOLDOWN[nome] = time.time() + espera
+            log(f"cerebro {nome} falhou ({exc}); cooldown {espera}s.")
+            if tentativa < retry:
+                time.sleep(1.5)
+                _CEREBRO_COOLDOWN.pop(nome, None)
+    return None
+
+
 def cerebro_nuvem(pergunta, mem):
+    chave = normalizar(pergunta)
+    cache = mem.get("cache") or {}
+    if chave in cache and time.time() - cache[chave][0] < 86400:
+        _CEREBRO_ULTIMO.update(provedor="cache",
+                               quando=int(time.time()))
+        return cache[chave][1]
     fatos = "; ".join(mem["fatos"][-10:])
     sistema = SISTEMA + (f" Fatos guardados: {fatos}." if fatos else "")
     msgs = [{"role": "system", "content": sistema}]
     for papel, conteudo in mem["historico"][-6:]:
         msgs.append({"role": papel, "content": conteudo})
     msgs.append({"role": "user", "content": pergunta})
-    # Rota 1: Kilo gratuito
-    for modelo in ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-                   "liquid/lfm-3-1.7b:free", "kilo-auto/free"):
-        try:
-            d = _post_json(
-                "https://ai-gateway.kilo.ai/api/v1/chat/completions",
-                {"model": modelo, "messages": msgs, "max_tokens": 220},
-                timeout=20)
-            c = d["choices"][0]["message"]["content"]
-            if isinstance(c, str) and c.strip():
-                return _encurtar(c)
-        except Exception as exc:
-            log(f"cerebro Kilo {modelo} falhou ({exc}); reserva.")
-    # Rota 2: Pollinations gratuito
-    try:
-        d = _post_json("https://text.pollinations.ai/openai",
-                       {"model": "openai-fast", "messages": msgs},
-                       timeout=25)
-        c = d["choices"][0]["message"]["content"]
-        if isinstance(c, str) and c.strip():
-            return _encurtar(c)
-    except Exception as exc:
-        log(f"cerebro Pollinations falhou ({exc}).")
-    # Rota 3: LLM7 gratuito (limite por IP; notebook tem o dele)
-    try:
-        req = urllib.request.Request(
-            "https://api.llm7.io/v1/chat/completions",
-            data=json.dumps({"model": "default",
-                             "messages": msgs}).encode(),
-            headers={"Content-Type": "application/json",
-                     "Authorization": "Bearer unused"})
-        with urllib.request.urlopen(req, timeout=25) as r:
-            d = json.loads(r.read().decode("utf-8", "replace"))
-        c = d["choices"][0]["message"]["content"]
-        if isinstance(c, str) and c.strip():
-            return _encurtar(c)
-    except Exception as exc:
-        log(f"cerebro LLM7 falhou ({exc}).")
+    rotas = []
+    # 1) OVH: roda os modelos pra multiplicar o limite por modelo
+    for i in range(len(_OVH_MODELOS)):
+        modelo = _OVH_MODELOS[(_ovh_idx[0] + i) % len(_OVH_MODELOS)]
+        rotas.append((f"OVH {modelo}",
+                      "https://oai.endpoints.kepler.ai.cloud.ovh.net"
+                      "/v1/chat/completions",
+                      {"model": modelo, "messages": msgs,
+                       "max_tokens": 180, "temperature": 0.4},
+                      None, 22, 0))
+    _ovh_idx[0] = (_ovh_idx[0] + 1) % len(_OVH_MODELOS)
+    # 2) Grex auto:free (instavel: 1 retry)
+    rotas.append(("Grex", "https://www.grexlabs.in/api/v1/chat/"
+                  "completions",
+                  {"model": "auto:free", "messages": msgs,
+                   "max_tokens": 180, "temperature": 0.4},
+                  None, 25, 1))
+    # 3) Kilo gratuito
+    for modelo in ("kilo-auto/free",
+                   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                   "liquid/lfm-3-1.7b:free"):
+        rotas.append((f"Kilo {modelo}",
+                      "https://ai-gateway.kilo.ai/api/v1/chat/"
+                      "completions",
+                      {"model": modelo, "messages": msgs,
+                       "max_tokens": 180}, None, 20, 0))
+    # 4) TokenZero sandbox, 5) Pollinations, 6) LLM7
+    rotas.append(("TokenZero",
+                  "https://tokenzero.sh/sandbox/v1/chat/completions",
+                  {"model": "openrouter/free", "messages": msgs,
+                   "max_tokens": 180}, None, 25, 0))
+    rotas.append(("Pollinations",
+                  "https://text.pollinations.ai/openai",
+                  {"model": "openai-fast", "messages": msgs},
+                  None, 25, 0))
+    rotas.append(("LLM7", "https://api.llm7.io/v1/chat/completions",
+                  {"model": "default", "messages": msgs},
+                  {"Authorization": "Bearer unused"}, 20, 0))
+    for nome, url, body, headers, timeout, retry in rotas:
+        texto = _tentar(nome, url, body, headers, timeout, retry)
+        if texto:
+            with _lock:
+                m2 = memoria()
+                m2.setdefault("cache", {})[chave] = [int(time.time()),
+                                                    texto]
+                # cache enxuto: ultimas 200 perguntas
+                if len(m2["cache"]) > 200:
+                    for k in list(m2["cache"])[:-200]:
+                        del m2["cache"][k]
+                salvar_memoria(m2)
+            return texto
     return None
 
 
@@ -375,9 +482,30 @@ def responder(comando):
         valor = _conta(t)
         if valor is not None:
             return {"reply": f"Da {valor}, senhor."}
+    faq = {
+        "quem e voce": "Sou o Ultron, senhor, seu assistente aqui "
+                       "na Artefam. Fico ouvindo em segundo plano.",
+        "ta funcionando": "Estou, senhor. Ouvindo e pronto.",
+        "esta funcionando": "Estou, senhor. Ouvindo e pronto.",
+        "como esta": "Funcionando, senhor. Pode mandar.",
+        "capital do brasil": "Brasilia, senhor.",
+        "qual a capital do brasil": "Brasilia, senhor.",
+        "o que e mdf": "MDF e chapa de fibra de madeira prensada, "
+                       "senhor, base dos moveis planejados.",
+        "obrigado": "As ordens, senhor.",
+        "valeu": "As ordens, senhor.",
+        "bom dia": "Bom dia, senhor.",
+        "boa tarde": "Boa tarde, senhor.",
+        "boa noite": "Boa noite, senhor.",
+        "conta uma piada": "Por que o marceneiro nao briga, senhor? "
+                           "Porque ele sempre acha um jeito de "
+                           "encaixar.",
+    }
+    if t in faq:
+        return {"reply": faq[t]}
     resposta = cerebro_nuvem(comando, mem)
     if not resposta:
-        return {"reply": "O cerebro na nuvem nao respondeu agora, "
+        return {"reply": "Todos os cerebros gratuitos falharam agora, "
                          "senhor. Tenta de novo em instantes; hora, "
                          "conta e notas funcionam sem ele."}
     with _lock:
@@ -1286,6 +1414,7 @@ def health():
             "mic_pico_db": round(ESTADO["pico_db"], 1),
             "mic_ganho": round(ESTADO["ganho"], 2),
             "ultimo_texto": ESTADO["ultimo_texto"],
+            "cerebro": dict(_CEREBRO_ULTIMO),
             "tentativas": list(TENTATIVAS), "erro": ESTADO["erro"]}
 
 
@@ -1392,6 +1521,9 @@ def teste():
         ("a gente vai entregar o guarda roupa amanhã", False, "ignorar"),
         ("que horas são", True, "comando"),
         ("outro quais vozes você tem", False, "comando"),
+        ("o mundo que horas são", False, "comando"),
+        ("o mundo gira muito rápido hoje", False, "ignorar"),
+        ("o tron qual é a versão", False, "comando"),
     ]
     falhas = 0
     for texto, acordado, esperado in casos:
@@ -1400,7 +1532,7 @@ def teste():
         falhas += 0 if ok else 1
         print(("OK " if ok else "FALHOU "), texto, "->", tipo)
     assert responder("que horas sao")["reply"].startswith("Sao ")
-    assert "versao 1" in responder("versao")["reply"]
+    assert "versao 2" in responder("versao")["reply"]
     assert responder("calcula 12 mais 30")["reply"] == "Da 42, senhor."
     assert "prova" in responder("resposta da prova quanto e 2 mais 2")["reply"]
     print(f"detector: {len(casos) - falhas}/{len(casos)}; "

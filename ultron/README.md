@@ -1,4 +1,4 @@
-# ULTRON v1
+# ULTRON v2
 
 Recriado do zero em 2026-12-22 a pedido do Lu ("Recria e coloca o
 nome dela de Ultron"), depois do JARVIS v36 nao escutar direito.
@@ -8,7 +8,7 @@ da Play Store.
 ## Arquitetura simples
 - Notebook: UM arquivo (`ultron.py`) ouve em segundo plano
   (Vosk leve offline, "Ultron" transcrito "outro"), pensa na
-  nuvem gratuita (Kilo -> Pollinations -> LLM7), fala na voz do
+  cascata gratuita sem chave (OVH rodando modelos -> Grex -> Kilo -> TokenZero -> Pollinations -> LLM7, cooldown+cache), fala na voz do
   filme (Edge Antonio grave, catalogo por voz), serve painel
   reator limpo e /health com estado + tentativas pra Gi conferir.
 - Celular: app minimo, ouvido/boca finos (reconhecedor Android
