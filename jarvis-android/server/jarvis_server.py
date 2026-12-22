@@ -87,7 +87,7 @@ HOST = os.environ.get("JARVIS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("JARVIS_PORT", "8765"))
 LOCK = threading.Lock()  # só em volta de load/save/mutação da memória
 
-SERVER_VERSION = "34"
+SERVER_VERSION = "35"
 VERSION = int(SERVER_VERSION)
 STARTED_AT = time.monotonic()
 MAX_WORKERS = 5
@@ -2610,6 +2610,96 @@ def check_and_update(fetch_fn=None, preflight_fn=None, restart_fn=None):
         _update_lock.release()
 
 
+OUVINTE_UPDATE_URL = ("https://raw.githubusercontent.com/wxzbuenoo/"
+                      "ARTEFAM/main/jarvis-android/server/"
+                      "jarvis_ouvinte.py")
+
+
+def _versao_ouvinte_arquivo():
+    try:
+        fonte = (HERE / "jarvis_ouvinte.py").read_text(
+            encoding="utf-8")
+        m = re.search(r'^OUVINTE_VERSION\s*=\s*"(\d+)"', fonte, re.M)
+        return int(m.group(1)) if m else 0
+    except OSError:
+        return 0
+
+
+def curar_ouvinte(fetch_fn=None, reiniciar_fn=None):
+    """v35 (correcao da entrega da v34): o servidor se atualizou
+    sozinho pra v34 mas o OUVINTE ficou na v30 — Lu precisava
+    gritar e ninguem avisou. Agora o servidor confere o ouvinte
+    a cada ciclo: se o arquivo esta atras da versao do servidor,
+    baixa o novo da URL fixa, confere, troca e religa o ouvinte.
+    Devolve dict com o desfecho (testavel)."""
+    atual = _versao_ouvinte_arquivo()
+    if atual >= VERSION:
+        return {"curado": False, "reason": f"ouvinte ja na v{atual}"}
+    try:
+        if fetch_fn is not None:
+            fonte = fetch_fn()
+        else:
+            req = urllib.request.Request(
+                OUVINTE_UPDATE_URL,
+                headers={"User-Agent": "jarvis-servidor"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if urllib.parse.urlparse(
+                        resp.geturl()).hostname != \
+                        "raw.githubusercontent.com":
+                    return {"curado": False,
+                            "reason": "redirecionou pra fora"}
+                fonte = resp.read(2_000_001).decode("utf-8")
+    except Exception as exc:
+        return {"curado": False,
+                "reason": f"nao baixou ouvinte ({exc.__class__.__name__})"}
+    m = re.search(r'^OUVINTE_VERSION\s*=\s*"(\d+)"', fonte, re.M)
+    nova = int(m.group(1)) if m else 0
+    if nova <= atual or "def detectar" not in fonte \
+            or len(fonte) < 4000:
+        return {"curado": False,
+                "reason": f"remoto v{nova} nao passa do atual v{atual}"}
+    try:
+        compile(fonte, "jarvis_ouvinte.py", "exec")
+    except SyntaxError as exc:
+        return {"curado": False,
+                "reason": f"ouvinte novo nao compila ({exc.msg})"}
+    alvo = HERE / "jarvis_ouvinte.py"
+    try:
+        if alvo.exists():
+            alvo.with_suffix(".py.bak").write_text(
+                alvo.read_text(encoding="utf-8"), encoding="utf-8")
+        alvo.write_text(fonte, encoding="utf-8")
+    except OSError as exc:
+        return {"curado": False, "reason": f"nao gravou ({exc})"}
+    print(f"ouvinte curado: v{atual} -> v{nova}; religando.",
+          flush=True)
+    (reiniciar_fn or _religar_ouvinte)()
+    return {"curado": True, "from": atual, "to": nova}
+
+
+def _religar_ouvinte():
+    """Mata o ouvinte velho e sobe o novo escondido (Windows)."""
+    if sys.platform.startswith("win"):
+        ps = ("Get-CimInstance Win32_Process | Where-Object { "
+              "$_.CommandLine -like '*jarvis_ouvinte.py*' } | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId "
+              "-Force -ErrorAction SilentlyContinue }")
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       timeout=30, check=False,
+                       capture_output=True)
+        time.sleep(2)
+        vbs = HERE / "iniciar-ouvinte-oculto.vbs"
+        if vbs.exists():
+            subprocess.Popen(["wscript.exe", str(vbs)],
+                             cwd=str(HERE))
+            return
+    subprocess.Popen([sys.executable, "-u",
+                      str(HERE / "jarvis_ouvinte.py")],
+                     cwd=str(HERE),
+                     stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+
+
 def _auto_update_loop():
     time.sleep(UPDATE_START_DELAY_S)
     while True:
@@ -2617,6 +2707,14 @@ def _auto_update_loop():
             check_and_update()
         except Exception:
             pass    # autoatualização nunca derruba o servidor
+        try:
+            resultado = curar_ouvinte()
+            if resultado.get("curado"):
+                _record_check(
+                    f"ouvinte curado v{resultado['from']}->"
+                    f"v{resultado['to']}")
+        except Exception:
+            pass
         time.sleep(UPDATE_INTERVAL_S)
 
 
@@ -3145,6 +3243,14 @@ porEstado("esperando");
 </html>
 '''
 
+def _instalacao_status():
+    try:
+        return (HERE / "instalacao-status.txt").read_text(
+            encoding="utf-8").strip()[-200:]
+    except OSError:
+        return ""
+
+
 def listener_status():
     """Ouvinte nativo do PC (v30): lê o status que ele grava ao
     lado do servidor. Sem arquivo ou velho = não está ouvindo."""
@@ -3153,6 +3259,8 @@ def listener_status():
             encoding="utf-8"))
         fresco = time.time() - float(dados.get("atualizado", 0)) < 120
         return {"ouvindo": bool(dados.get("ouvindo")) and fresco,
+                "versao": str(dados.get("versao", "?")),
+                "instalacao": _instalacao_status(),
                 "erro": dados.get("erro", "") if fresco else "sem sinal",
                 "mic_pico_db": dados.get("mic_pico_db"),
                 "mic_ruido_db": dados.get("mic_ruido_db"),

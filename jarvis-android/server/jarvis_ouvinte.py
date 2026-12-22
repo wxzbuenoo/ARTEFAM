@@ -39,18 +39,32 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-OUVINTE_VERSION = "34"
+OUVINTE_VERSION = "35"
 HERE = Path(__file__).resolve().parent
 MODELO_DIR = HERE / "modelo-voz"
 MODELO_NOME = "vosk-model-small-pt-0.3"
 MODELO_URL = f"https://alphacephei.com/vosk/models/{MODELO_NOME}.zip"
 STATUS_FILE = HERE / "ouvinte-status.json"
+INSTALACAO_FILE = HERE / "instalacao-status.txt"
 LOG_FILE = HERE / "ouvinte-log.txt"
 LOCK_FILE = HERE / "ouvinte.lock"
 PORT = int(os.environ.get("JARVIS_PORT", "8765"))
 BASE = f"http://127.0.0.1:{PORT}"
 UPDATE_URL = ("https://raw.githubusercontent.com/wxzbuenoo/ARTEFAM"
               "/main/jarvis-android/server/jarvis_ouvinte.py")
+
+
+def instalacao(etapa):
+    """v35: instalacao VISIVEL. Lu reclamou 'nao aparece onde
+    esta instalando' — cada etapa vai pro log, pro arquivo
+    instalacao-status.txt (arquivo 4 mostra) e pro status."""
+    log(f"instalacao: {etapa}")
+    try:
+        INSTALACAO_FILE.write_text(
+            f"[{time.strftime('%d/%m %H:%M:%S')}] {etapa}\n",
+            encoding="utf-8")
+    except OSError:
+        pass
 
 
 def log(msg):
@@ -413,6 +427,23 @@ def _avisos_loop():
 
 
 # ------------------------------------------------------- autoatualização
+def _nao_compila(fonte):
+    try:
+        compile(fonte, "jarvis_ouvinte.py", "exec")
+        return False
+    except SyntaxError:
+        return True
+
+
+def _aplicar_atualizacao(fonte, versao):
+    alvo = Path(__file__).resolve()
+    alvo.with_suffix(".py.bak").write_text(
+        alvo.read_text(encoding="utf-8"), encoding="utf-8")
+    alvo.write_text(fonte, encoding="utf-8")
+    log(f"ouvinte atualizado pra versao {versao}; reiniciando.")
+    os.execv(sys.executable, [sys.executable, str(alvo)])
+
+
 def _auto_atualizar():
     """Mesmo canal do servidor: URL fixa do repositório do Lucas."""
     if os.environ.get("JARVIS_NO_AUTO_UPDATE") == "1":
@@ -429,19 +460,19 @@ def _auto_atualizar():
                 fonte = r.read().decode("utf-8")
             m = re.search(r'^OUVINTE_VERSION\s*=\s*"(\d+)"', fonte, re.M)
             if not m or int(m.group(1)) <= int(OUVINTE_VERSION):
-                continue
-            compile(fonte, "jarvis_ouvinte.py", "exec")   # tem que compilar
-            if "def detectar" not in fonte or len(fonte) < 4000:
-                continue
-            alvo = Path(__file__).resolve()
-            alvo.with_suffix(".py.bak").write_text(
-                alvo.read_text(encoding="utf-8"), encoding="utf-8")
-            alvo.write_text(fonte, encoding="utf-8")
-            log(f"ouvinte atualizado pra versão {m.group(1)}; reiniciando.")
-            os.execv(sys.executable, [sys.executable, str(alvo)])
+                log(f"autoatualizacao: ouvinte ja esta na versao "
+                    f"{OUVINTE_VERSION} (remoto "
+                    f"{m.group(1) if m else '?'}).")
+            elif "def detectar" not in fonte or len(fonte) < 4000 \
+                    or _nao_compila(fonte):
+                log("autoatualizacao: codigo novo recusado "
+                    "(incompleto ou nao compila); sigo ouvindo.")
+            else:
+                _aplicar_atualizacao(fonte, m.group(1))
         except Exception as exc:    # nunca derruba a escuta
-            log(f"autoatualização do ouvinte falhou ({exc}); sigo ouvindo.")
-        time.sleep(15 * 60)
+            log(f"autoatualizacao do ouvinte falhou ({exc}); "
+                "sigo ouvindo.")
+        time.sleep(5 * 60)
 
 
 
@@ -456,32 +487,72 @@ WHISPER = {"modelo": None, "pronto": False, "erro": ""}
 
 
 def _whisper_preparar():
+    parar = threading.Event()
+
+    def vigiar_download():
+        # Progresso visivel: tamanho da pasta do modelo a cada 15s.
+        ultimo = -1
+        while not parar.wait(15):
+            try:
+                total = sum(f.stat().st_size for f in
+                            (HERE / "modelo-whisper").rglob("*")
+                            if f.is_file())
+            except OSError:
+                total = 0
+            mb = total // (1 << 20)
+            if mb != ultimo and mb > 0:
+                ultimo = mb
+                instalacao(f"baixando ouvido forte: {mb} MB "
+                           "de ~500 MB...")
     try:
         try:
             import faster_whisper  # noqa: F401
+            instalacao("biblioteca do ouvido forte ja instalada.")
         except Exception:
-            log("ouvido forte: instalando faster-whisper em segundo "
-                "plano (a escuta continua no modelo leve)...")
-            proc = subprocess.run(
+            instalacao("instalando biblioteca do ouvido forte "
+                       "(faster-whisper); a escuta continua no "
+                       "modelo leve...")
+            proc = subprocess.Popen(
                 [sys.executable, "-m", "pip", "install",
                  "--disable-pip-version-check", "--timeout", "60",
                  "--retries", "2", "faster-whisper"],
-                capture_output=True, text=True, timeout=600)
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True)
+            try:
+                for linha in proc.stdout:
+                    linha = linha.strip()
+                    if linha and ("Downloading" in linha
+                                  or "Installing" in linha
+                                  or "Successfully" in linha):
+                        instalacao(f"pip: {linha[:110]}")
+                proc.wait(timeout=600)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise RuntimeError("pip faster-whisper passou "
+                                   "de 10 minutos")
             if proc.returncode != 0:
                 raise RuntimeError(
                     f"pip faster-whisper codigo {proc.returncode}")
+            instalacao("biblioteca do ouvido forte instalada.")
         from faster_whisper import WhisperModel
-        log("ouvido forte: carregando Whisper small int8 "
-            "(baixa ~500 MB uma vez, usa a RAM autorizada)...")
-        WHISPER["modelo"] = WhisperModel(
-            "small", device="cpu", compute_type="int8",
-            cpu_threads=2,
-            download_root=str(HERE / "modelo-whisper"))
+        instalacao("baixando/carregando ouvido forte Whisper "
+                   "small (~500 MB uma vez, RAM autorizada)...")
+        threading.Thread(target=vigiar_download, daemon=True).start()
+        try:
+            WHISPER["modelo"] = WhisperModel(
+                "small", device="cpu", compute_type="int8",
+                cpu_threads=2,
+                download_root=str(HERE / "modelo-whisper"))
+        finally:
+            parar.set()
         WHISPER["pronto"] = True
-        log("ouvido forte pronto: comando transcrito pelo Whisper.")
+        instalacao("ouvido forte PRONTO: comando transcrito "
+                   "pelo Whisper.")
     except Exception as exc:
+        parar.set()
         WHISPER["erro"] = str(exc)
-        log(f"ouvido forte nao subiu ({exc}); sigo com o modelo leve.")
+        instalacao(f"ouvido forte nao subiu ({exc}); sigo com "
+                   "o modelo leve (nunca surdo).")
 
 
 def _whisper_transcrever(audio_bytes):
@@ -741,16 +812,32 @@ def ouvir():
             # 15s pra emendar sem repetir o nome gritando.
             acordado_ate = time.time() + 15
             log(f"comando ouvido: {comando!r}")
-            # v34 ouvido forte: retranscreve o audio recente com o
-            # Whisper; se sair comando plausivel, ele manda.
-            forte = _comando_do_whisper(
-                _whisper_transcrever(b"".join(audio_recente[-160:])))
-            if forte and len(forte) >= 3:
-                log(f"ouvido forte entendeu: {forte!r}")
-                comando = forte
+            t_comando = time.time()
+            # v35 caminho rapido: comando curto/conhecido nao espera
+            # o Whisper (era a demora pra responder no i3). Comando
+            # livre usa o ouvido forte com audio curto (8 s).
+            simples = comando.split()[0] in (
+                "servidor", "versao", "status", "agentes", "comandos",
+                "voz", "quais", "testa", "usa", "para", "pausa",
+                "proxima", "anterior") or comando in (
+                "que horas sao", "que horas", "horas")
+            t_forte = 0.0
+            if not simples:
+                forte = _comando_do_whisper(_whisper_transcrever(
+                    b"".join(audio_recente[-80:])))
+                t_forte = time.time() - t_comando
+                if forte and len(forte) >= 3:
+                    log(f"ouvido forte entendeu: {forte!r}")
+                    comando = forte
             try:
+                t1 = time.time()
                 resposta, voz_preview = perguntar(comando)
+                t_cerebro = time.time() - t1
+                t1 = time.time()
                 falar(resposta, voz_preview)
+                log(f"tempos: ouvido forte {t_forte:.1f}s, cerebro "
+                    f"{t_cerebro:.1f}s, voz {time.time() - t1:.1f}s, "
+                    f"total {time.time() - t_comando:.1f}s")
             except Exception as exc:
                 log(f"não consegui responder ({exc}).")
                 status(True, f"última resposta falhou: {exc}")
