@@ -1279,3 +1279,35 @@ não só no celular.
   `/ask`+`/ask-stream`+`/voz` sem token 401, `/voz` MP3 válido,
   streaming medido. Microfone/caixas do notebook e voz/mic/
   velocidade no celular só o Lucas confirma no aparelho.
+
+## v30 — painel PC centrado, voz do filme, ouvinte nativo e perfis de voz
+
+- **Painel PC corrigido**: o canvas não tinha tamanho CSS; com a
+  escala do Windows (DPR > 1) o reator saía deslocado pra
+  direita/baixo e cortado. Agora centralizado na área útil entre
+  relógio e legenda, tamanho proporcional à menor dimensão.
+- **Voz parecida com a do JARVIS do filme** (sem clonar ninguém —
+  Lucas: "não precisa clonar, só deixe parecida"): Antônio
+  brasileiro grave e calmo (-6%/-14%, ~122 Hz). Candidatas reais
+  testadas pelo Edge v2: voz britânica lê português com fonética
+  inglesa e perde entendimento; Duarte (Portugal) é mais grave
+  mas com sotaque de lá.
+- **Perfis de voz por comando** (sem seletor na tela): "JARVIS,
+  voz do filme" (padrão), "JARVIS, voz normal" (Antônio natural),
+  "JARVIS, voz grave" (Duarte). Escolha salva no aparelho e no
+  servidor (`voz-perfil.txt`), vale pro celular e pro PC; a
+  confirmação já sai na voz nova.
+- **Ouvinte nativo no PC** (`server/jarvis_ouvinte.py`): escuta de
+  verdade em segundo plano no Windows, sem depender da aba do
+  painel. Modelo offline leve de português (Vosk small pt,
+  ~52 MB em disco, ~130 MB de RAM), só acorda com "JARVIS",
+  ignora o ambiente, manda o comando pro servidor local e
+  responde nas caixas do PC. Inicia com o Windows, se recupera
+  sozinho e se autoatualiza do repositório. Instalação uma vez
+  pelo arquivo `7-LIGAR-OUVINTE-PC.bat` do pacote Windows
+  (permitir microfone pra aplicativos da área de trabalho se o
+  Windows pedir). Depois o painel é só a cara dele: pode fechar
+  a aba que ele continua ouvindo.
+- **Uso modesto** (Lucas: "só um pouco, o necessário"): ouvinte
+  ~130 MB RAM / ~52 MB disco; cache de voz do servidor até 400
+  frases (~6 MB); nada que trave o notebook da marcenaria.

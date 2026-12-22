@@ -90,6 +90,24 @@ arquivo 6 uma vez (rode de novo pra desligar). E opcional.
 Sem Chrome, ele abre no navegador padrao e da pra digitar o
 comando; ouvir voz e coisa do Chrome/Edge.
 
+OUVINTE EM SEGUNDO PLANO + VOZ DO FILME (v30)
+---------------------------------------------
+O painel era so a cara: aba fechada ou minimizada, o navegador
+para de ouvir. Agora tem um ouvinte de verdade no Windows.
+1. Dois cliques em 7-LIGAR-OUVINTE-PC.bat (uma vez so). Ele
+   atualiza o servidor, baixa o modelo leve de escuta em
+   portugues (uns 52 MB, uma vez), liga o inicio automatico e
+   ja deixa ouvindo. Se o Windows pedir, permita o microfone
+   para aplicativos da area de trabalho.
+2. Pode fechar a aba do painel: chame "JARVIS, que horas sao"
+   que ele responde nas caixas do PC, na voz nova parecida com
+   a do filme (sem clonar ninguem).
+3. Trocar a voz falando: "JARVIS, voz normal" / "JARVIS, voz
+   grave" / "JARVIS, voz do filme". Vale pro PC e pro celular.
+Uso leve: ouvinte ~130 MB de RAM e ~52 MB de disco; nao trava
+o Promob. Atualizacoes futuras chegam sozinhas (celular e
+servidor); o arquivo 7 e so esta primeira vez.
+
 ARQUIVOS
 --------
 1-INSTALAR-JARVIS.bat ............ instala e liga tudo
@@ -100,6 +118,7 @@ ARQUIVOS
 5-ABRIR-PAINEL-JARVIS.bat ........ painel tela cheia + voz no PC
 6-PAINEL-AO-LIGAR-O-PC.bat ....... opcional: painel abre com o Windows
                                      (rode de novo pra desligar)
+7-LIGAR-OUVINTE-PC.bat ........... liga a escuta em segundo plano (v30, uma vez)
 detectar-python.ps1 .............. acha o Python de verdade
 sincronizar-servidor.ps1 ......... atualiza/religa o servidor (arquivos 4 e 5)
 jarvis_server.py ................. o cérebro (Python, sem instalar nada)

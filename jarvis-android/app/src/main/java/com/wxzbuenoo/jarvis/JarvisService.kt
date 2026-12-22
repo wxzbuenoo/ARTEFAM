@@ -463,6 +463,17 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             updateListenStatus()
         }
         checkOnDevicePortuguese()
+        // v30: sincroniza o perfil de voz com o servidor (troca
+        // feita no PC vale no celular também).
+        Thread {
+            AgentServer.serverVoiceProfile(this)?.let { pid ->
+                val id = CloudVoice.resolveId("cloud:$pid")
+                if (Prefs.selectedVoice(this) != id) {
+                    Prefs.setSelectedVoice(this, id)
+                    JarvisState.voiceName = CloudVoice.labelFor(id)
+                }
+            }
+        }.apply { isDaemon = true; start() }
         maybeAutoCheckUpdate()
         scheduleTaskReminders() // v8: lembretes das tarefas com hora
         main.removeCallbacks(proactiveRunnable)
@@ -787,7 +798,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             JarvisState.addLog("JARVIS: $text")
             // v14: painel diz quem está falando desde o início.
             JarvisState.voiceName = CloudVoice.labelFor(selected)
-            JarvisState.voiceSource = "buscando Antônio neural..."
+            JarvisState.voiceSource = "buscando a voz do filme..."
             updateListenStatus()
             ownSpeechText = text
             bargeErrors = 0
@@ -2183,6 +2194,19 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val now = System.currentTimeMillis()
         if (now <= awakeUntil) {
             awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
+        }
+        // v30: perfis de voz por comando (sem seletor na tela).
+        // Salva no aparelho e no servidor: vale celular + PC, e a
+        // confirmação já sai na voz nova.
+        CloudVoice.profileFromCommand(command)?.let { perfil ->
+            Prefs.setSelectedVoice(this, perfil)
+            Thread {
+                AgentServer.setVoiceProfile(
+                    this, CloudVoice.profileId(perfil))
+            }.apply { isDaemon = true; start() }
+            speak("Pronto, senhor. Agora falo na " +
+                CloudVoice.labelFor(perfil) + ".")
+            return
         }
         // v27: agentes em paralelo, revisão completa e palmas.
         if (command.contains("cancela") && command.contains("agentes")) {
@@ -4594,7 +4618,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     System.currentTimeMillis() + OWN_AUDIO_GRACE_MS
                 JarvisState.mode = "FALANDO"
                 JarvisState.voiceName = CloudVoice.labelFor(selected)
-                JarvisState.voiceSource = "buscando Antônio neural..."
+                JarvisState.voiceSource = "buscando a voz do filme..."
                 updateListenStatus()
                 bargeErrors = 0
                 startBargeInListening()

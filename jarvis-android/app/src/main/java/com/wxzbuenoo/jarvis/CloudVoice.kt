@@ -47,20 +47,50 @@ import javax.net.ssl.SSLSocketFactory
  */
 object CloudVoice {
 
-    data class VoiceOption(val id: String, val label: String, val edgeVoice: String?)
-
-    /** Vozes da nuvem oferecidas no seletor do painel. */
-    val CLOUD_VOICES = listOf(
-        VoiceOption("cloud:antonio", "Antônio — voz JARVIS neural (masculina)", "pt-BR-AntonioNeural"),
-        VoiceOption("cloud:francisca", "Francisca — feminina neural", "pt-BR-FranciscaNeural"),
-        // v13: pt-BR-ThalitaMultilingualNeural não existe no serviço e
-        // foi removida do seletor (quem tinha ela salva cai no Antônio).
-        VoiceOption("cloud:duarte", "Duarte — masculina neural (Portugal)", "pt-PT-DuarteNeural"),
-        VoiceOption("cloud:raquel", "Raquel — feminina neural (Portugal)", "pt-PT-RaquelNeural"),
-        VoiceOption("cloud:google", "Google — voz natural pt-BR", null)
+    data class VoiceOption(
+        val id: String, val label: String, val edgeVoice: String?,
+        val rate: String = "-6%", val pitch: String = "-14%"
     )
 
-    const val DEFAULT_VOICE = "cloud:antonio"
+    /** v30: perfis de voz por COMANDO de voz (sem seletor na tela,
+     *  que o Lucas mandou arrancar fora): "voz do filme" (padrão),
+     *  "voz normal", "voz grave". Escolha salva no aparelho e no
+     *  servidor — vale pro celular e pro PC. */
+    val CLOUD_VOICES = listOf(
+        VoiceOption("cloud:filme", "voz do filme (Antônio grave)",
+            "pt-BR-AntonioNeural", "-6%", "-14%"),
+        VoiceOption("cloud:normal", "voz normal (Antônio natural)",
+            "pt-BR-AntonioNeural", "-2%", "-2%"),
+        VoiceOption("cloud:grave", "voz grave (Duarte)",
+            "pt-PT-DuarteNeural", "-8%", "-8%"),
+        VoiceOption("cloud:google", "Google natural (reserva)", null)
+    )
+
+    const val DEFAULT_VOICE = "cloud:filme"
+
+    /** id salvo antigo -> perfil novo. */
+    fun resolveId(id: String): String = when (id) {
+        "cloud:filme", "cloud:normal", "cloud:grave" -> id
+        "cloud:duarte" -> "cloud:grave"
+        else -> DEFAULT_VOICE
+    }
+
+    fun profileId(voiceId: String): String =
+        resolveId(voiceId).removePrefix("cloud:")
+
+    /** Comando falado -> perfil, ou null. command já normalizado. */
+    fun profileFromCommand(command: String): String? {
+        if (!command.contains("voz")) return null
+        return when {
+            Regex("\\bvoz (do filme|jarvis|padrao)\\b")
+                .containsMatchIn(command) -> "cloud:filme"
+            Regex("\\bvoz (normal|natural|antonio)\\b")
+                .containsMatchIn(command) -> "cloud:normal"
+            Regex("\\bvoz (grave|grossa|duarte|portugal)\\b")
+                .containsMatchIn(command) -> "cloud:grave"
+            else -> null
+        }
+    }
     const val PREVIEW_TEXT = "Pois não, senhor. Esta é a minha voz."
 
     @Volatile var lastSource: String = "ainda não falou nesta sessão"
@@ -103,9 +133,8 @@ object CloudVoice {
     }
 
     fun labelFor(id: String): String =
-        CLOUD_VOICES.firstOrNull { it.id == id }?.label
-            ?: if (id.startsWith("device:")) "Aparelho — ${id.removePrefix("device:")}"
-            else "Antônio — voz JARVIS neural (masculina)"
+        CLOUD_VOICES.firstOrNull { it.id == resolveId(id) }?.label
+            ?: "voz do filme (Antônio grave)"
 
     // v13: disjuntor do Edge — falhou seguido, pula por um tempo.
     @Volatile private var edgeFailures = 0
@@ -123,7 +152,7 @@ object CloudVoice {
     private fun cacheFile(ctx: Context, source: String, voiceId: String, text: String): File {
         val dir = File(ctx.cacheDir, "cloudvoice").apply { mkdirs() }
         val hash = MessageDigest.getInstance("SHA-256")
-            .digest("v29jarvis|$source|$voiceId|${normalize(text)}".toByteArray(Charsets.UTF_8))
+            .digest("v30jarvis|$source|$voiceId|${normalize(text)}".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return File(dir, "$hash.mp3")
     }
@@ -181,13 +210,13 @@ object CloudVoice {
     ): Fetched? {
         val clean = cleanForSpeech(text)
         if (clean.isEmpty()) return null
-        val option = CLOUD_VOICES.firstOrNull { it.id == voiceId }
+        val option = CLOUD_VOICES.firstOrNull { it.id == resolveId(voiceId) }
             ?: CLOUD_VOICES.first()
 
         // Cache primeiro (qualquer fonte natural já baixada).
         if (option.edgeVoice != null) {
             readCache(cacheFile(ctx, "edge", option.id, clean))?.let {
-                lastSource = "Antônio neural (cache)"
+                lastSource = option.label + " (cache)"
                 return Fetched(it, lastSource)
             }
         }
@@ -195,8 +224,8 @@ object CloudVoice {
         // v22: cache do Google NUNCA antes do neural (era isso que
         // prendia a voz errada). Só frase embutida, que agora é o
         // próprio Antônio neural, fala antes da rede.
-        embeddedFile(ctx, clean)?.let {
-            lastSource = "Antônio neural (embutida)"
+        if (option.id == DEFAULT_VOICE) embeddedFile(ctx, clean)?.let {
+            lastSource = option.label + " (embutida)"
             return Fetched(it, lastSource)
         }
 
@@ -215,7 +244,7 @@ object CloudVoice {
             System.currentTimeMillis() >= edgeBlockedUntil
         val serverCache = cacheFile(ctx, "server", option.id, clean)
         readCache(serverCache)?.let {
-            lastSource = "Antônio neural (servidor, cache)"
+            lastSource = option.label + " (servidor, cache)"
             return Fetched(it, lastSource)
         }
         val done = java.util.concurrent.LinkedBlockingQueue<Pair<String, ByteArray?>>()
@@ -223,7 +252,7 @@ object CloudVoice {
         if (option.edgeVoice != null && AgentServer.configured(ctx)) {
             racers++
             Thread {
-                val bytes = try { AgentServer.fetchVoice(ctx, clean) }
+                val bytes = try { AgentServer.fetchVoice(ctx, clean, profileId(option.id)) }
                     catch (_: Exception) { null }
                 done.put("server" to bytes)
             }.apply { isDaemon = true; start() }
@@ -231,7 +260,7 @@ object CloudVoice {
         if (edgeAllowed) {
             racers++
             Thread {
-                val bytes = try { edgeTts(option.edgeVoice!!, clean) }
+                val bytes = try { edgeTts(option, clean) }
                     catch (e: Exception) {
                         lastError = "Edge: ${e.javaClass.simpleName}"; null
                     }
@@ -251,11 +280,11 @@ object CloudVoice {
                 edgeFailures = 0
                 lastError = ""
                 return if (item.first == "server") {
-                    lastSource = "Antônio neural (servidor)"
+                    lastSource = option.label + " (servidor)"
                     writeCache(serverCache, bytes)?.let { Fetched(it, lastSource) }
                         ?: Fetched(writeCache(edgeCache!!, bytes)!!, lastSource)
                 } else {
-                    lastSource = "Antônio neural (nuvem)"
+                    lastSource = option.label + " (nuvem)"
                     writeCache(edgeCache!!, bytes)?.let { Fetched(it, lastSource) }
                 }
             }
@@ -465,7 +494,8 @@ object CloudVoice {
         return "$cs-$hex"
     }
 
-    private fun edgeTts(voice: String, text: String): ByteArray? {
+    private fun edgeTts(option: VoiceOption, text: String): ByteArray? {
+        val voice = option.edgeVoice ?: return null
         val path = "/tts/cognitiveservices/websocket/v1" +
             "?Ocp-Apim-Subscription-Key=$EDGE_TOKEN" +
             "&Sec-MS-GEC=${secMsGecV2()}" +
@@ -558,10 +588,13 @@ object CloudVoice {
                 "X-Timestamp:$stamp\r\nPath:ssml\r\n\r\n" +
                 "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' " +
                 "xml:lang='pt-BR'><voice name='$voice'>" +
-                // v29 VOZ MENOS ROBÓTICA: -4Hz/-10% processava demais
-                // o Antônio (arrastado e sintético). -2Hz/-3% mantém
-                // o tom calmo do filme com a prosódia natural da voz.
-                "<prosody pitch='-2Hz' rate='-3%' volume='+0%'>$escaped</prosody>" +
+                // v30 VOZ DO FILME (parecida, sem clonar ninguém):
+                // Antônio mais grave e calmo, ritmo de mordomo.
+                // Candidatas testadas com amostra real: voz britânica
+                // lê português com fonética inglesa e perde
+                // entendimento; Duarte (Portugal) é grave mas com
+                // sotaque de lá. -14%/-6% = ~122 Hz, formal e claro.
+                "<prosody pitch='${option.pitch}' rate='${option.rate}' volume='+0%'>$escaped</prosody>" +
                 "</voice></speak>"
             sendFrame(out, 1, ssml.toByteArray(Charsets.UTF_8))
 

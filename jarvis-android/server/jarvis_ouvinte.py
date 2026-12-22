@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""
+Ouvinte nativo do JARVIS no PC (v30) — escuta em segundo plano.
+
+Por que ele existe: no painel do navegador, a escuta depende da aba
+aberta/focada, da permissão de microfone do Chrome e da chave colada;
+em segundo plano o Chrome pausa/encerra o reconhecimento e o Lucas
+chamava e ninguém respondia. Este ouvinte roda junto do servidor, sem
+janela, inicia com o Windows e se recupera sozinho.
+
+Como ouve: modelo leve OFFLINE em português (Vosk small-pt, ~31 MB,
+baixado uma vez do site oficial alphacephei.com). Nada do ambiente sai
+do notebook: só depois de ouvir "JARVIS" o comando vai pro servidor
+local (127.0.0.1) e a resposta volta falada na voz do filme (/voz).
+
+Detalhe medido com áudio real: "jarvis" não existe no vocabulário do
+modelo pequeno; ele transcreve "já aviso", "já viço", "já vice",
+"já viste", "já vi isso" ou até só "já". O detector abaixo foi
+calibrado com essas transcrições e rejeita conversa comum
+("já vi esse filme", "já aviso o cliente") pra não falar sem chamar.
+
+Uso:
+  python jarvis_ouvinte.py             # ouve pra sempre (vigia próprio)
+  python jarvis_ouvinte.py --instalar  # baixa dependências + modelo
+  python jarvis_ouvinte.py --teste     # testa o detector (sem microfone)
+"""
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+import urllib.request
+import zipfile
+from pathlib import Path
+
+OUVINTE_VERSION = "30"
+HERE = Path(__file__).resolve().parent
+MODELO_DIR = HERE / "modelo-voz"
+MODELO_NOME = "vosk-model-small-pt-0.3"
+MODELO_URL = f"https://alphacephei.com/vosk/models/{MODELO_NOME}.zip"
+STATUS_FILE = HERE / "ouvinte-status.json"
+LOG_FILE = HERE / "ouvinte-log.txt"
+LOCK_FILE = HERE / "ouvinte.lock"
+PORT = int(os.environ.get("JARVIS_PORT", "8765"))
+BASE = f"http://127.0.0.1:{PORT}"
+UPDATE_URL = ("https://raw.githubusercontent.com/wxzbuenoo/ARTEFAM"
+              "/main/jarvis-android/server/jarvis_ouvinte.py")
+
+
+def log(msg):
+    linha = f"[{time.strftime('%d/%m %H:%M:%S')}] {msg}"
+    print(linha, flush=True)
+    try:
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size > 300_000:
+            LOG_FILE.replace(HERE / "ouvinte-log.1.txt")
+        with LOG_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(linha + "\n")
+    except OSError:
+        pass
+
+
+def status(ouvindo, erro=""):
+    try:
+        STATUS_FILE.write_text(json.dumps({
+            "ouvindo": bool(ouvindo), "erro": erro,
+            "versao": OUVINTE_VERSION, "atualizado": int(time.time()),
+        }), encoding="utf-8")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------- detector da palavra
+def normalizar(s):
+    s = unicodedata.normalize("NFD", (s or "").lower())
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", s)).strip()
+
+
+# Começos de comando de verdade (pra variantes ambíguas do nome).
+COMANDO_INICIO = (
+    "que horas", "qual", "quanto", "quantos", "quando", "onde", "quem",
+    "como", "liga", "desliga", "abre", "fecha", "toca", "para de",
+    "me lembra", "lembra", "anota", "cria", "mostra", "pesquisa",
+    "calcula", "resumo", "orcamento", "revisao", "versao", "servidor",
+    "comandos", "agentes", "status", "baixa", "atualiza", "manda",
+    "prepara", "verifica", "conta", "explica", "traduz", "soma",
+)
+# Variantes fortes: quase nunca são conversa comum no começo da frase.
+RE_FORTE = re.compile(
+    r"^(jarvis|djavis|djarvis|garvis|jarbis|jarvins|ja vico|ja vice|"
+    r"ja viste|jarvi)\b\s*(.*)$")
+# Variantes ambíguas: só acordam com comando de verdade depois, ou
+# sozinhas na frase ("Jarvis." transcrito "já aviso").
+RE_AMBIGUA = re.compile(r"^(ja aviso|ja vi isso|ja vi)\b\s*(.*)$")
+# "Jarvis, liga a lanterna" às vezes vira só "já liga lanterna".
+RE_JA_VERBO = re.compile(
+    r"^ja (liga|desliga|abre|fecha|toca|anota|mostra|calcula|"
+    r"pesquisa|verifica|atualiza)\b\s*(.*)$")
+
+
+def _comando_plausivel(resto):
+    return any(resto == c or resto.startswith(c + " ")
+               for c in COMANDO_INICIO)
+
+
+def detectar(texto, acordado=False):
+    """('ignorar'|'acordou'|'comando', comando). Só frase fechada."""
+    t = normalizar(texto)
+    if not t:
+        return ("ignorar", "")
+    m = RE_FORTE.match(t)
+    if m:
+        resto = m.group(2).strip()
+        return ("comando", resto) if len(resto) >= 2 else ("acordou", "")
+    m = RE_AMBIGUA.match(t)
+    if m:
+        resto = m.group(2).strip()
+        if not resto:
+            return ("acordou", "")
+        if _comando_plausivel(resto):
+            return ("comando", resto)
+        return ("ignorar", "")   # "já vi esse filme", "já aviso o cliente"
+    # "Jarvis, qual é..." às vezes vira só "já qual é..."
+    if t.startswith("ja ") and _comando_plausivel(t[3:]):
+        return ("comando", t[3:])
+    m = RE_JA_VERBO.match(t)
+    if m and m.group(2).strip():
+        return ("comando", f"{m.group(1)} {m.group(2).strip()}")
+    if acordado:
+        return ("comando", t)
+    return ("ignorar", "")
+
+
+# ------------------------------------------------------- instalação
+def modelo_pronto():
+    d = MODELO_DIR / MODELO_NOME
+    return (d / "final.mdl").exists() and (d / "mfcc.conf").exists()
+
+
+def baixar_modelo():
+    if modelo_pronto():
+        return True
+    MODELO_DIR.mkdir(exist_ok=True)
+    destino = MODELO_DIR / f"{MODELO_NOME}.zip"
+    log(f"baixando o modelo de voz offline (~31 MB) de alphacephei.com...")
+    req = urllib.request.Request(MODELO_URL,
+                                 headers={"User-Agent": "jarvis-ouvinte"})
+    with urllib.request.urlopen(req, timeout=120) as r, \
+            destino.open("wb") as fh:
+        while True:
+            bloco = r.read(1 << 20)
+            if not bloco:
+                break
+            fh.write(bloco)
+    with zipfile.ZipFile(destino) as zf:
+        for nome in zf.namelist():      # nada fora da pasta do modelo
+            alvo = (MODELO_DIR / nome).resolve()
+            if not str(alvo).startswith(str(MODELO_DIR.resolve())):
+                raise RuntimeError("zip do modelo com caminho estranho")
+        zf.extractall(MODELO_DIR)
+    destino.unlink(missing_ok=True)
+    if not modelo_pronto():
+        raise RuntimeError("modelo baixado mas incompleto")
+    log("modelo de voz pronto (offline, nada sai do notebook).")
+    return True
+
+
+def instalar():
+    """Dependências + modelo. Roda uma vez (arquivo 7 / instalador)."""
+    faltando = []
+    for modulo in ("vosk", "sounddevice"):
+        try:
+            __import__(modulo)
+        except Exception:
+            faltando.append(modulo)
+    if faltando:
+        log(f"instalando {', '.join(faltando)} (uma vez só)...")
+        subprocess.check_call(
+            [sys.executable, "-m", "pip", "install", "--quiet",
+             "--disable-pip-version-check"] + faltando)
+    baixar_modelo()
+    log("ouvinte instalado: dependências e modelo prontos.")
+    return True
+
+
+# ------------------------------------------------- conversa com o cérebro
+def _token():
+    t = os.environ.get("JARVIS_TOKEN", "").strip()
+    if t:
+        return t
+    try:
+        return (HERE / "token.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _post(caminho, dados, timeout=90):
+    req = urllib.request.Request(
+        BASE + caminho, data=json.dumps(dados).encode(),
+        headers={"Authorization": f"Bearer {_token()}",
+                 "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def perguntar(comando):
+    bruto = _post("/ask", {"text": comando,
+                           "context": "ouvinte nativo do PC da marcenaria"})
+    res = json.loads(bruto.decode("utf-8", "replace"))
+    return (res.get("reply") or res.get("resposta") or res.get("text")
+            or "Feito, senhor.")
+
+
+def falar(texto):
+    """Toca a resposta na caixa de som, na voz nova (POST /voz)."""
+    mp3 = _post("/voz", {"text": texto}, timeout=30)
+    arquivo = HERE / "ouvinte-fala.mp3"
+    arquivo.write_bytes(mp3)
+    if sys.platform.startswith("win"):
+        import ctypes
+        winmm = ctypes.windll.winmm
+        alias = "jarvisfala"
+        winmm.mciSendStringW(f'open "{arquivo}" type mpegvideo alias {alias}',
+                             None, 0, None)
+        try:
+            winmm.mciSendStringW(f"play {alias} wait", None, 0, None)
+        finally:
+            winmm.mciSendStringW(f"close {alias}", None, 0, None)
+    else:   # teste fora do Windows
+        subprocess.run(["ffplay", "-nodisp", "-autoexit", "-loglevel",
+                        "quiet", str(arquivo)], check=False)
+
+
+# ------------------------------------------------------- autoatualização
+def _auto_atualizar():
+    """Mesmo canal do servidor: URL fixa do repositório do Lucas."""
+    if os.environ.get("JARVIS_NO_AUTO_UPDATE") == "1":
+        return
+    while True:
+        time.sleep(6 * 3600)
+        try:
+            req = urllib.request.Request(
+                UPDATE_URL, headers={"User-Agent": "jarvis-ouvinte"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                if r.geturl().split("/")[2] != "raw.githubusercontent.com":
+                    continue
+                fonte = r.read().decode("utf-8")
+            m = re.search(r'^OUVINTE_VERSION\s*=\s*"(\d+)"', fonte, re.M)
+            if not m or int(m.group(1)) <= int(OUVINTE_VERSION):
+                continue
+            compile(fonte, "jarvis_ouvinte.py", "exec")   # tem que compilar
+            if "def detectar" not in fonte or len(fonte) < 4000:
+                continue
+            alvo = Path(__file__).resolve()
+            alvo.with_suffix(".py.bak").write_text(
+                alvo.read_text(encoding="utf-8"), encoding="utf-8")
+            alvo.write_text(fonte, encoding="utf-8")
+            log(f"ouvinte atualizado pra versão {m.group(1)}; reiniciando.")
+            os.execv(sys.executable, [sys.executable, str(alvo)])
+        except Exception as exc:    # nunca derruba a escuta
+            log(f"autoatualização do ouvinte falhou ({exc}); sigo ouvindo.")
+
+
+# ------------------------------------------------------------- escuta
+def _instancia_unica():
+    try:
+        if LOCK_FILE.exists():
+            pid = int(LOCK_FILE.read_text().strip() or 0)
+            if pid and pid != os.getpid():
+                if sys.platform.startswith("win"):
+                    import ctypes
+                    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+                    if h:
+                        ctypes.windll.kernel32.CloseHandle(h)
+                        return False
+                else:
+                    os.kill(pid, 0)
+                    return False
+    except (ValueError, OSError):
+        pass
+    LOCK_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    return True
+
+
+def ouvir():
+    import sounddevice as sd
+    from vosk import KaldiRecognizer, Model, SetLogLevel
+    SetLogLevel(-1)
+    modelo = Model(str(MODELO_DIR / MODELO_NOME))
+    fila = queue.Queue(maxsize=200)
+
+    def callback(indata, frames, tempo, estado_audio):
+        try:
+            fila.put_nowait(bytes(indata))
+        except queue.Full:
+            pass
+
+    rec = KaldiRecognizer(modelo, 16000)
+    acordado_ate = 0.0
+    log("ouvindo em segundo plano: só ajo depois de ouvir JARVIS.")
+    status(True)
+    with sd.RawInputStream(samplerate=16000, blocksize=4000, dtype="int16",
+                           channels=1, callback=callback):
+        while True:
+            try:
+                bloco = fila.get(timeout=30)
+            except queue.Empty:
+                status(True)        # sinal de vida pro diagnóstico
+                continue
+            if not rec.AcceptWaveform(bloco):
+                continue            # parcial do ambiente: ignora
+            texto = json.loads(rec.Result()).get("text", "").strip()
+            if not texto:
+                continue
+            acordado = time.time() < acordado_ate
+            tipo, comando = detectar(texto, acordado)
+            if tipo == "ignorar":
+                continue
+            if tipo == "acordou":
+                acordado_ate = time.time() + 12
+                log("ouvi o nome; esperando o comando.")
+                continue
+            # comando de verdade: cérebro local -> voz na caixa de som
+            acordado_ate = 0.0
+            log(f"comando ouvido: {comando!r}")
+            try:
+                resposta = perguntar(comando)
+                falar(resposta)
+            except Exception as exc:
+                log(f"não consegui responder ({exc}).")
+                status(True, f"última resposta falhou: {exc}")
+            # descarta o eco da própria voz que entrou na fila
+            time.sleep(0.6)
+            while not fila.empty():
+                fila.get_nowait()
+            rec = KaldiRecognizer(modelo, 16000)
+            status(True)
+
+
+def main():
+    if "--teste" in sys.argv:
+        casos = [
+            ("já aviso que horas são", False, "comando"),
+            ("já viço qual é o resumo de hoje", False, "comando"),
+            ("já vice", False, "acordou"),
+            ("já liga lanterna", False, "comando"),
+            ("já vi isso me lembra de comprar parafuso amanhã",
+             False, "comando"),
+            ("já vi esse filme ontem é muito bom", False, "ignorar"),
+            ("já aviso o cliente que o móvel ficou pronto",
+             False, "ignorar"),
+            ("a gente vai entregar o guarda roupa amanhã cedo",
+             False, "ignorar"),
+            ("o jogo começa e sete horas da noite", False, "ignorar"),
+            ("que horas são", True, "comando"),
+        ]
+        falhas = 0
+        for texto, acordado, esperado in casos:
+            tipo, _ = detectar(texto, acordado)
+            ok = tipo == esperado
+            falhas += 0 if ok else 1
+            print(("OK " if ok else "FALHOU "), texto, "->", tipo)
+        print(f"detector: {len(casos) - falhas}/{len(casos)}")
+        return 1 if falhas else 0
+    if "--instalar" in sys.argv:
+        instalar()
+        return 0
+    if not _instancia_unica():
+        log("já tem um ouvinte rodando; este sai pra não duplicar.")
+        return 0
+    threading.Thread(target=_auto_atualizar, daemon=True).start()
+    espera = 2
+    while True:                     # vigia: caiu, volta sozinho
+        try:
+            instalar()              # rápido se já estiver tudo pronto
+            ouvir()
+        except KeyboardInterrupt:
+            return 0
+        except Exception as exc:
+            log(f"escuta caiu ({exc}); tento de novo em {espera}s. "
+                "Se repetir, confira o microfone nas configurações "
+                "do Windows (Privacidade > Microfone).")
+            status(False, str(exc))
+            time.sleep(espera)
+            espera = min(60, espera * 2)
+        else:
+            espera = 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

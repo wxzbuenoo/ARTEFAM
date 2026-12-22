@@ -137,7 +137,7 @@ object AgentServer {
      * bloqueando o celular/VPN, a voz neural chega mesmo assim.
      * Devolve os bytes do mp3 ou null. Bloqueante.
      */
-    fun fetchVoice(ctx: Context, text: String): ByteArray? {
+    fun fetchVoice(ctx: Context, text: String, perfil: String = "filme"): ByteArray? {
         if (!configured(ctx) || recentlyFailed()) return null
         return try {
             val base = Prefs.serverUrl(ctx).trimEnd('/')
@@ -149,7 +149,7 @@ object AgentServer {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Authorization", "Bearer " + Prefs.serverToken(ctx))
             }
-            val body = JSONObject().put("text", text).toString()
+            val body = JSONObject().put("text", text).put("perfil", perfil).toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) null
             else conn.inputStream.use { it.readBytes() }
@@ -209,6 +209,52 @@ object AgentServer {
             false
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    /** v30: salva o perfil de voz no servidor (vale pro PC também).
+     *  Bloqueante: fora da thread principal. */
+    fun setVoiceProfile(ctx: Context, perfil: String): Boolean {
+        if (!configured(ctx)) return false
+        return try {
+            val base = Prefs.serverUrl(ctx).trimEnd('/')
+            val conn = (URL("$base/voz-perfil").openConnection()
+                as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 2_000
+                readTimeout = 4_000
+                doOutput = true
+                setRequestProperty("Content-Type",
+                    "application/json; charset=utf-8")
+                setRequestProperty("Authorization",
+                    "Bearer " + Prefs.serverToken(ctx))
+            }
+            val body = JSONObject().put("perfil", perfil).toString()
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** v30: perfil de voz salvo no servidor (troca feita no PC
+     *  chega no celular). Bloqueante: fora da thread principal. */
+    fun serverVoiceProfile(ctx: Context): String? {
+        if (Prefs.serverUrl(ctx).isBlank()) return null
+        return try {
+            val base = Prefs.serverUrl(ctx).trimEnd('/')
+            val conn = (URL("$base/health").openConnection()
+                as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 3_000
+                readTimeout = 5_000
+            }
+            if (conn.responseCode !in 200..299) null
+            else JSONObject(
+                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            ).optString("voz_perfil").ifBlank { null }
+        } catch (_: Exception) {
+            null
         }
     }
 

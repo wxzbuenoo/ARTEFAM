@@ -8,7 +8,12 @@
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { width:100%; height:100%; overflow:hidden; background:#020617;
     font-family:"Segoe UI", system-ui, sans-serif; color:#e2e8f0; }
-  #ceu { position:fixed; inset:0; display:block; }
+  /* v30: width/height em CSS obrigatórios — sem eles, com a escala
+     do Windows (devicePixelRatio > 1), o canvas era exibido maior
+     que a tela e o reator ia pra direita/baixo, cortado (foto do
+     Lucas no Acer). */
+  #ceu { position:fixed; inset:0; width:100vw; height:100vh;
+    display:block; }
   .topo { position:fixed; top:22px; left:0; right:0; text-align:center;
     pointer-events:none; }
   .topo h1 { font-size:15px; letter-spacing:.55em; font-weight:600;
@@ -140,8 +145,11 @@ var ROTULOS = { esperando:"diga JARVIS", ouvindo:"ouvindo, senhor",
 var canvas = document.getElementById("ceu"), ctx = canvas.getContext("2d");
 var particulas = [];
 function dimensionar() {
-  canvas.width = innerWidth * devicePixelRatio;
-  canvas.height = innerHeight * devicePixelRatio;
+  var dpr = Math.min(2, devicePixelRatio || 1);
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+  canvas.style.width = innerWidth + "px";
+  canvas.style.height = innerHeight + "px";
   particulas = [];
   for (var i = 0; i < 90; i++) particulas.push({
     x: Math.random(), y: Math.random(), r: Math.random() * 1.8 + .4,
@@ -150,8 +158,14 @@ function dimensionar() {
 addEventListener("resize", dimensionar); dimensionar();
 
 function desenhar(agora) {
-  var W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2;
-  var base = Math.min(W, H);
+  var W = canvas.width, H = canvas.height;
+  var dpr = Math.min(2, devicePixelRatio || 1);
+  // área útil entre o relógio (topo) e estado/legenda (embaixo):
+  // o reator centra NELA, nunca cortado nem sobrepondo texto.
+  var topo = 118 * dpr, baixo = 138 * dpr;
+  var areaH = Math.max(200 * dpr, H - topo - baixo);
+  var cx = W / 2, cy = topo + areaH / 2;
+  var base = Math.min(W, areaH);
   var cor = CORES[estado] || CORES.esperando;
   nivelSuave += (nivelMic - nivelSuave) * .25;
   var pulso = estado === "falando"
@@ -162,7 +176,7 @@ function desenhar(agora) {
              : estado === "reconectando" ? .35 + .3 * (Math.sin(agora / 300) > 0 ? 1 : 0)
              : .75 + .45 * pulso;
 
-  var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .85);
+  var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .95);
   g.addColorStop(0, "#0c2a4a"); g.addColorStop(.45, "#061a33");
   g.addColorStop(1, "#020617");
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
@@ -175,13 +189,13 @@ function desenhar(agora) {
   });
 
   // halo
-  var halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .42);
+  var halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .44);
   halo.addColorStop(0, cor + "55"); halo.addColorStop(1, cor + "00");
   ctx.globalAlpha = brilho; ctx.fillStyle = halo;
-  ctx.beginPath(); ctx.arc(cx, cy, base * .42, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, base * .44, 0, 7); ctx.fill();
   ctx.globalAlpha = 1;
 
-  var R = base * .30;
+  var R = base * .32;
   function anel(raio, largura, segmentos, velocidade, alfa) {
     ctx.save(); ctx.translate(cx, cy);
     ctx.rotate(agora * velocidade);
@@ -267,7 +281,9 @@ function conferirServidor() {
     servidorOk = true;
     document.getElementById("status").textContent =
       "servidor v" + h.version + " online · agentes trabalhando: " +
-      h.agents_running + " · voz " + (h.voz || "");
+      h.agents_running + " · voz " + (h.voz || "") +
+      " · ouvinte PC: " + (h.ouvinte_pc && h.ouvinte_pc.ouvindo
+        ? "ouvindo em segundo plano" : "desligado (arquivo 7)");
     if (estado === "reconectando") porEstado("esperando");
   }).catch(function () {
     servidorOk = false;

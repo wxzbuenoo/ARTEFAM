@@ -19,6 +19,7 @@ if not defined PYEXE (
   exit /b 1
 )
 powershell -NoProfile -Command "Set-Content -LiteralPath 'python-caminho.txt' -Value $env:PYEXE -Encoding ascii" >nul 2>&1
+if exist iniciar-ouvinte-oculto.vbs start "" wscript.exe "%~dp0iniciar-ouvinte-oculto.vbs"
 :loop
 "%PYEXE%" jarvis_server.py >> jarvis-log.txt 2>&1
 echo [%date% %time%] servidor caiu, tentando de novo em 5s >> jarvis-log.txt

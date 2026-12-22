@@ -50,7 +50,9 @@ if ($verPacote -gt $verInstalada) {
   $arquivos = @('jarvis_server.py', 'iniciar-jarvis.bat', 'iniciar-oculto.vbs',
     'detectar-python.ps1', 'sincronizar-servidor.ps1',
     '4-TESTAR-E-LIGAR-JARVIS.bat', '5-ABRIR-PAINEL-JARVIS.bat',
-    '6-PAINEL-AO-LIGAR-O-PC.bat')
+    '6-PAINEL-AO-LIGAR-O-PC.bat', 'jarvis_ouvinte.py',
+    'iniciar-ouvinte.bat', 'iniciar-ouvinte-oculto.vbs',
+    '7-LIGAR-OUVINTE-PC.bat')
   foreach ($a in $arquivos) {
     $origem = Join-Path $PacoteDir $a
     if (Test-Path -LiteralPath $origem) {
@@ -123,6 +125,12 @@ while ((Get-Date) -lt $limite) {
   $v = Versao-Rodando
   if ($v -ge $alvo) {
     Write-Host "SERVIDOR ONLINE neste notebook, versao $v."
+    # Ouvinte nativo (v30): escuta em segundo plano sem a aba.
+    # Se ja estiver rodando, a trava dele faz esta copia sair.
+    $ouv = Join-Path $Destino 'iniciar-ouvinte-oculto.vbs'
+    if (Test-Path -LiteralPath $ouv) {
+      Start-Process wscript.exe -ArgumentList ('"' + $ouv + '"')
+    }
     exit 0
   }
 }

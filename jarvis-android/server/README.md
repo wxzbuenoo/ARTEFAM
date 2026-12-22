@@ -120,3 +120,14 @@ ele é digitado uma vez e fica só no navegador; `/ask`, `/voz` e
 `/status` continuam 401 sem token. No pacote Windows,
 `5-ABRIR-PAINEL-JARVIS.bat` abre o painel e
 `6-PAINEL-AO-LIGAR-O-PC.bat` é o opcional de abrir com o Windows.
+
+## v30 — voz do filme, perfis e ouvinte nativo
+
+- Voz padrão parecida com a do JARVIS do filme, sem clonagem:
+  Antônio grave (-6%/-14%). Perfis por comando de voz ou
+  `POST /voz-perfil {"perfil": "filme|normal|grave"}`; `POST /voz`
+  aceita `perfil` opcional. Escolha em `voz-perfil.txt`.
+- `jarvis_ouvinte.py`: ouvinte nativo Windows em segundo plano
+  (Vosk small pt offline, ~52 MB disco, ~130 MB RAM), acorda só
+  com "JARVIS", responde nas caixas do PC. `/health` traz
+  `ouvinte_pc` e `voz_perfil`.

@@ -105,6 +105,16 @@ object Prefs {
         // Antônio neural, sem seletor para confundir.
         // v26: Antônio neural sempre, sem seletor. Quem ficou preso
         // em voz do aparelho/Google de versão antiga volta pra ele.
+        // v30: voz parecida com a do JARVIS do filme (Antônio grave)
+        // vira a voz sempre, sem seletor.
+        if (!p.getBoolean("voice_v30_filme", false)) {
+            p.edit().putBoolean("voice_v30_filme", true)
+                .putBoolean("voice_v26_antonio", true)
+                .putBoolean("voice_v22_jarvis", true)
+                .putBoolean("voice_v14_neural", true)
+                .putString("selected_voice", CloudVoice.DEFAULT_VOICE).apply()
+            return CloudVoice.DEFAULT_VOICE
+        }
         if (!p.getBoolean("voice_v26_antonio", false)) {
             p.edit().putBoolean("voice_v26_antonio", true)
                 .putBoolean("voice_v22_jarvis", true)

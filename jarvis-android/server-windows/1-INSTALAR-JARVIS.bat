@@ -46,6 +46,10 @@ copy /y "%SRC%sincronizar-servidor.ps1" "%DEST%\sincronizar-servidor.ps1" >nul
 copy /y "%SRC%4-TESTAR-E-LIGAR-JARVIS.bat" "%DEST%\4-TESTAR-E-LIGAR-JARVIS.bat" >nul
 copy /y "%SRC%5-ABRIR-PAINEL-JARVIS.bat" "%DEST%\5-ABRIR-PAINEL-JARVIS.bat" >nul
 copy /y "%SRC%6-PAINEL-AO-LIGAR-O-PC.bat" "%DEST%\6-PAINEL-AO-LIGAR-O-PC.bat" >nul
+copy /y "%SRC%jarvis_ouvinte.py" "%DEST%\jarvis_ouvinte.py" >nul
+copy /y "%SRC%iniciar-ouvinte.bat" "%DEST%\iniciar-ouvinte.bat" >nul
+copy /y "%SRC%iniciar-ouvinte-oculto.vbs" "%DEST%\iniciar-ouvinte-oculto.vbs" >nul
+copy /y "%SRC%7-LIGAR-OUVINTE-PC.bat" "%DEST%\7-LIGAR-OUVINTE-PC.bat" >nul
 rem Guarda o caminho absoluto do Python real: o inicio automatico
 rem usa ele direto, sem depender de PATH nem do atalho da Store.
 powershell -NoProfile -Command "Set-Content -LiteralPath (Join-Path $env:DEST 'python-caminho.txt') -Value $env:PYEXE -Encoding ascii"
@@ -73,6 +77,7 @@ echo Pronto. Deixe o notebook NA TOMADA e com a saida de ar livre.
 echo.
 echo === 4/6 Inicio automatico com o Windows ===
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'JARVIS Servidor.lnk')); $s.TargetPath=(Join-Path $env:DEST 'iniciar-oculto.vbs'); $s.WorkingDirectory=$env:DEST; $s.Save()"
+powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'JARVIS Ouvinte.lnk')); $s.TargetPath=(Join-Path $env:DEST 'iniciar-ouvinte-oculto.vbs'); $s.WorkingDirectory=$env:DEST; $s.Save()"
 echo Ele liga sozinho quando voce entra no Windows.
 
 echo.
@@ -106,7 +111,10 @@ rem nao valia na hora, porque o processo velho seguia rodando com
 rem a chave antiga na memoria e segurando a porta 8765.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*jarvis_server.py*' -or $_.CommandLine -like '*JARVIS-Servidor*iniciar-jarvis.bat*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 timeout /t 2 /nobreak >nul
+"%PYEXE%" "%DEST%\jarvis_ouvinte.py" --instalar
+if errorlevel 1 echo Ouvinte nao instalou agora (internet?). Rode o arquivo 7 depois.
 start "" wscript.exe "%DEST%\iniciar-oculto.vbs"
+start "" wscript.exe "%DEST%\iniciar-ouvinte-oculto.vbs"
 timeout /t 4 /nobreak >nul
 powershell -NoProfile -Command "try { (Invoke-RestMethod http://127.0.0.1:8765/health -TimeoutSec 5) | Out-Null; Write-Host 'Servidor JARVIS ONLINE neste notebook.' } catch { Write-Host 'Servidor nao respondeu ainda. Ultimas linhas do registro:'; Get-Content (Join-Path $env:DEST 'jarvis-log.txt') -Tail 10 -ErrorAction SilentlyContinue; Write-Host 'Rode o arquivo 4-TESTAR-E-LIGAR-JARVIS.bat e mande foto da tela pra Gi (sem token nela).' }"
 

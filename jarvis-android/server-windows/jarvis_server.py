@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Servidor do agente JARVIS (super IA, v29) — cérebro fora do celular.
+Servidor do agente JARVIS (super IA, v30) — cérebro fora do celular.
 
 Roda em qualquer lugar com Python 3 (PC de casa, Raspberry Pi, mini PC):
     JARVIS_TOKEN=um-segredo-so-do-lucas python3 jarvis_server.py
@@ -22,7 +22,7 @@ se configurado, tenta o local primeiro e cai pra nuvem se falhar.
 
 v28: voz neural NO SERVIDOR — POST /voz (autenticado, mesmo token)
 recebe {"text": "..."} e devolve o mp3 do Antônio
-(pt-BR-AntonioNeural, rate -3%, pitch -2Hz, iguais ao app) gerado
+(pt-BR-AntonioNeural grave, rate -6%, pitch -14%, iguais ao app) gerado
 aqui via Edge Read Aloud v2, com cache em memória e em disco
 (voz_cache/ ao lado do script). O celular só toca o mp3: se a rede
 do aparelho bloquear o Edge, quem fala com a Microsoft é o notebook.
@@ -44,6 +44,12 @@ palavra JARVIS em sentinela, manda o comando pro /ask e toca a
 resposta do /voz nas caixas do PC. A página NÃO contém o token:
 ele é digitado uma vez no painel e fica só no navegador do dono;
 sem token certo, /ask, /voz e /status continuam 401.
+
+v30: painel centralizado (canvas sem tamanho CSS esticava com a
+escala do Windows e o reator ia pra direita/baixo, cortado — foto
+do Lucas), voz parecida com a do JARVIS do filme (Antônio grave,
+rate -6% / pitch -14%, sem clonar ninguém) e ouvinte nativo no PC
+(jarvis_ouvinte.py: segundo plano, modelo offline pt, sem aba).
 """
 import base64
 import hashlib
@@ -76,7 +82,7 @@ HOST = os.environ.get("JARVIS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("JARVIS_PORT", "8765"))
 LOCK = threading.Lock()  # só em volta de load/save/mutação da memória
 
-SERVER_VERSION = "29"
+SERVER_VERSION = "30"
 VERSION = int(SERVER_VERSION)
 STARTED_AT = time.monotonic()
 MAX_WORKERS = 5
@@ -114,8 +120,9 @@ SKILLS = [
     "resumo do dia/manhã", "clima de Várzea Paulista", "cotação",
     "agentes em paralelo", "segurança do celular",
     "controle do celular (local no app)", "ponte com a Gi",
-    "voz neural no servidor (Antônio, POST /voz)",
+    "voz neural no servidor (Antônio grave estilo filme, POST /voz)",
     "painel e voz no PC (GET /painel, ouve JARVIS no notebook)",
+    "ouvinte nativo no PC (segundo plano, modelo offline pt)",
     "cérebro local opcional (Ollama)",
     "autoevolução segura (aprende e propõe, mudança só com o sim)",
 ]
@@ -370,7 +377,8 @@ def ask_stream(text, context=""):
     {"done": True, "reply": ...}."""
     t = norm(text)
     plain_brain = not (
-        re.search(r"\b(que horas|hora agora|horas sao|que dia|data de hoje)\b", t)
+        voice_profile_from_command(t)
+        or re.search(r"\b(que horas|hora agora|horas sao|que dia|data de hoje)\b", t)
         or re.search(r"\b(que versao|qual sua versao|versao voce esta)\b", t)
         or re.search(r"\b(cancela|cancelar|para|parar)\b.*\bagentes\b", t)
         or "quantos agentes" in t or "status dos agentes" in t
@@ -896,6 +904,13 @@ def _clean_fragment(text):
 
 def ask(text, context=""):
     t = norm(text)
+    perfil = voice_profile_from_command(t)
+    if perfil:
+        set_voice_profile(perfil)
+        rotulo = VOICE_PROFILES[perfil]["rotulo"]
+        return {"reply": f"Pronto, senhor. Agora falo na {rotulo}.",
+                "agent": "Agente Voz", "skills": SKILLS,
+                "agents": agents_snapshot(), "voz_perfil": perfil}
     # Hora/data/versão: verdade local, sem cérebro inventando.
     if re.search(r"\b(que horas|hora agora|horas sao|que dia|data de hoje)\b", t):
         agora = datetime.now()
@@ -966,20 +981,70 @@ def ask(text, context=""):
 # ------------------------------------------- voz neural no servidor
 # Mesmo protocolo v2 do app (CloudVoice.kt): Edge Read Aloud em
 # api.msedgeservices.com, token Sec-MS-GEC "<16hex>-<64hex>", voz
-# pt-BR-AntonioNeural, prosody pitch -2Hz / rate -3%. Só stdlib:
+# pt-BR-AntonioNeural, prosody pitch -14% / rate -6%. Só stdlib:
 # websocket montado na mão sobre ssl, igual ao cliente Android.
 # A chave abaixo é a pública do serviço Read Aloud (a mesma que o
 # navegador Edge e o app usam) — NÃO é segredo do Lucas; o segredo
 # dele continua sendo só o JARVIS_TOKEN que protege o /voz.
 VOICE_NAME = "pt-BR-AntonioNeural"
-# v29 voz menos robótica: -10%/-4Hz processava demais o Antônio.
-VOICE_RATE = "-3%"
-VOICE_PITCH = "-2Hz"
+# v30 voz parecida com a do JARVIS do filme (Lucas: "não precisa
+# clonar, só deixe parecida"): Antônio brasileiro mais grave e
+# calmo. Candidatas testadas gerando amostra real pelo Edge v2:
+# en-GB-Ryan/Thomas leem português com fonética inglesa (frase
+# estica ~14%, entendimento cai); pt-PT-Duarte é o mais grave
+# (~105 Hz) mas com sotaque de Portugal; Antônio -6%/-14% fica
+# ~122 Hz (era ~134 Hz), formal e 100% compreensível.
+VOICE_RATE = "-6%"
+VOICE_PITCH = "-14%"
+# v30 perfis de voz por comando (sem seletor na tela): padrão filme;
+# "voz normal" Antônio natural; "voz grave" Duarte bem grave.
+# Escolha salva em voz-perfil.txt e vale pro PC e pro celular.
+VOICE_PROFILES = {
+    "filme": {"nome": "pt-BR-AntonioNeural", "rate": "-6%",
+              "pitch": "-14%", "rotulo": "voz do filme (Antônio grave)"},
+    "normal": {"nome": "pt-BR-AntonioNeural", "rate": "-2%",
+               "pitch": "-2%", "rotulo": "voz normal (Antônio natural)"},
+    "grave": {"nome": "pt-PT-DuarteNeural", "rate": "-8%",
+              "pitch": "-8%", "rotulo": "voz grave (Duarte)"},
+}
+VOICE_PROFILE_FILE = HERE / "voz-perfil.txt"
+
+
+def current_voice_profile():
+    try:
+        pid = VOICE_PROFILE_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        pid = ""
+    return pid if pid in VOICE_PROFILES else "filme"
+
+
+def set_voice_profile(pid):
+    if pid not in VOICE_PROFILES:
+        return False
+    try:
+        VOICE_PROFILE_FILE.write_text(pid, encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
+def voice_profile_from_command(t):
+    """t já normalizado. Retorna id do perfil ou None."""
+    if "voz" not in t:
+        return None
+    if re.search(r"\bvoz (do filme|jarvis|padrao)\b", t) or \
+            "volta pra voz do filme" in t:
+        return "filme"
+    if re.search(r"\bvoz (normal|natural|antonio)\b", t):
+        return "normal"
+    if re.search(r"\bvoz (grave|grossa|duarte|portugal)\b", t):
+        return "grave"
+    return None
 VOICE_MAX_CHARS = 600
 VOICE_TIMEOUT = 8           # s no total por frase (curto de propósito)
 VOICE_CACHE_DIR = HERE / "voz_cache"
-VOICE_CACHE_MAX_FILES = 200
-VOICE_MEM_MAX = 64          # frases guardadas em memória
+VOICE_CACHE_MAX_FILES = 400  # ~6 MB, modesto (Lucas: só o necessário)
+VOICE_MEM_MAX = 96          # frases guardadas em memória
 _EDGE_HOST = "api.msedgeservices.com"
 _EDGE_KEY = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
 _EDGE_MUID = secrets.token_hex(16).upper()  # cookie aleatório, sem conta
@@ -1147,7 +1212,9 @@ def _edge_raw_socket():
     return socket.create_connection((_EDGE_HOST, 443), timeout=3)
 
 
-def edge_tts(text):
+def edge_tts(text, perfil=None):
+    perfil = VOICE_PROFILES.get(perfil or current_voice_profile(),
+                                VOICE_PROFILES['filme'])
     """mp3 do Antônio direto do Edge Read Aloud v2. VoiceFailure se não."""
     deadline = time.monotonic() + VOICE_TIMEOUT
     path = ("/tts/cognitiveservices/websocket/v1"
@@ -1209,8 +1276,8 @@ def edge_tts(text):
             f"X-Timestamp:{stamp}\r\nPath:ssml\r\n\r\n"
             "<speak version='1.0' "
             "xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='pt-BR'>"
-            f"<voice name='{VOICE_NAME}'>"
-            f"<prosody pitch='{VOICE_PITCH}' rate='{VOICE_RATE}' "
+            f"<voice name='{perfil['nome']}'>"
+            f"<prosody pitch='{perfil['pitch']}' rate='{perfil['rate']}' "
             f"volume='+0%'>{escaped}</prosody></voice></speak>")
         _ws_send(sock, 1, ssml.encode())
         audio = bytearray()
@@ -1277,9 +1344,10 @@ def _voice_normalize(text):
     return re.sub(r"\s+", " ", text.strip()).rstrip(".!? ")
 
 
-def _voice_key(text):
-    raw = (f"v28jarvis|{VOICE_NAME}|{VOICE_RATE}|{VOICE_PITCH}|"
-           f"{_voice_normalize(text)}")
+def _voice_key(text, perfil_id):
+    pr = VOICE_PROFILES[perfil_id]
+    raw = (f"v30jarvis|{perfil_id}|{pr['nome']}|{pr['rate']}|"
+           f"{pr['pitch']}|{_voice_normalize(text)}")
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -1312,9 +1380,11 @@ def _voice_disk_put(key, audio):
         pass    # cache em disco é bônus; a voz já saiu da memória
 
 
-def voice_mp3(text):
+def voice_mp3(text, perfil_id=None):
     """(mp3, origem) — origem: cache-memoria | cache-disco | edge."""
-    key = _voice_key(text)
+    if perfil_id not in VOICE_PROFILES:
+        perfil_id = current_voice_profile()
+    key = _voice_key(text, perfil_id)
     with _voice_mem_lock:
         hit = _voice_mem.get(key)
     if hit:
@@ -1331,7 +1401,7 @@ def voice_mp3(text):
         if hit:
             return hit, "cache-memoria"
         with _voice_gate:
-            audio = edge_tts(text.strip())
+            audio = edge_tts(text.strip(), perfil_id)
         _voice_mem_put(key, audio)
         _voice_disk_put(key, audio)
         return audio, "edge"
@@ -1676,7 +1746,12 @@ PANEL_HTML = r'''
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { width:100%; height:100%; overflow:hidden; background:#020617;
     font-family:"Segoe UI", system-ui, sans-serif; color:#e2e8f0; }
-  #ceu { position:fixed; inset:0; display:block; }
+  /* v30: width/height em CSS obrigatórios — sem eles, com a escala
+     do Windows (devicePixelRatio > 1), o canvas era exibido maior
+     que a tela e o reator ia pra direita/baixo, cortado (foto do
+     Lucas no Acer). */
+  #ceu { position:fixed; inset:0; width:100vw; height:100vh;
+    display:block; }
   .topo { position:fixed; top:22px; left:0; right:0; text-align:center;
     pointer-events:none; }
   .topo h1 { font-size:15px; letter-spacing:.55em; font-weight:600;
@@ -1808,8 +1883,11 @@ var ROTULOS = { esperando:"diga JARVIS", ouvindo:"ouvindo, senhor",
 var canvas = document.getElementById("ceu"), ctx = canvas.getContext("2d");
 var particulas = [];
 function dimensionar() {
-  canvas.width = innerWidth * devicePixelRatio;
-  canvas.height = innerHeight * devicePixelRatio;
+  var dpr = Math.min(2, devicePixelRatio || 1);
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+  canvas.style.width = innerWidth + "px";
+  canvas.style.height = innerHeight + "px";
   particulas = [];
   for (var i = 0; i < 90; i++) particulas.push({
     x: Math.random(), y: Math.random(), r: Math.random() * 1.8 + .4,
@@ -1818,8 +1896,14 @@ function dimensionar() {
 addEventListener("resize", dimensionar); dimensionar();
 
 function desenhar(agora) {
-  var W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2;
-  var base = Math.min(W, H);
+  var W = canvas.width, H = canvas.height;
+  var dpr = Math.min(2, devicePixelRatio || 1);
+  // área útil entre o relógio (topo) e estado/legenda (embaixo):
+  // o reator centra NELA, nunca cortado nem sobrepondo texto.
+  var topo = 118 * dpr, baixo = 138 * dpr;
+  var areaH = Math.max(200 * dpr, H - topo - baixo);
+  var cx = W / 2, cy = topo + areaH / 2;
+  var base = Math.min(W, areaH);
   var cor = CORES[estado] || CORES.esperando;
   nivelSuave += (nivelMic - nivelSuave) * .25;
   var pulso = estado === "falando"
@@ -1830,7 +1914,7 @@ function desenhar(agora) {
              : estado === "reconectando" ? .35 + .3 * (Math.sin(agora / 300) > 0 ? 1 : 0)
              : .75 + .45 * pulso;
 
-  var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .85);
+  var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .95);
   g.addColorStop(0, "#0c2a4a"); g.addColorStop(.45, "#061a33");
   g.addColorStop(1, "#020617");
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
@@ -1843,13 +1927,13 @@ function desenhar(agora) {
   });
 
   // halo
-  var halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .42);
+  var halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .44);
   halo.addColorStop(0, cor + "55"); halo.addColorStop(1, cor + "00");
   ctx.globalAlpha = brilho; ctx.fillStyle = halo;
-  ctx.beginPath(); ctx.arc(cx, cy, base * .42, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, base * .44, 0, 7); ctx.fill();
   ctx.globalAlpha = 1;
 
-  var R = base * .30;
+  var R = base * .32;
   function anel(raio, largura, segmentos, velocidade, alfa) {
     ctx.save(); ctx.translate(cx, cy);
     ctx.rotate(agora * velocidade);
@@ -1935,7 +2019,9 @@ function conferirServidor() {
     servidorOk = true;
     document.getElementById("status").textContent =
       "servidor v" + h.version + " online · agentes trabalhando: " +
-      h.agents_running + " · voz " + (h.voz || "");
+      h.agents_running + " · voz " + (h.voz || "") +
+      " · ouvinte PC: " + (h.ouvinte_pc && h.ouvinte_pc.ouvindo
+        ? "ouvindo em segundo plano" : "desligado (arquivo 7)");
     if (estado === "reconectando") porEstado("esperando");
   }).catch(function () {
     servidorOk = false;
@@ -2156,6 +2242,19 @@ porEstado("esperando");
 </html>
 '''
 
+def listener_status():
+    """Ouvinte nativo do PC (v30): lê o status que ele grava ao
+    lado do servidor. Sem arquivo ou velho = não está ouvindo."""
+    try:
+        dados = json.loads((HERE / "ouvinte-status.json").read_text(
+            encoding="utf-8"))
+        fresco = time.time() - float(dados.get("atualizado", 0)) < 120
+        return {"ouvindo": bool(dados.get("ouvindo")) and fresco,
+                "erro": dados.get("erro", "") if fresco else "sem sinal"}
+    except (OSError, ValueError, TypeError):
+        return {"ouvindo": False, "erro": "ouvinte não instalado (arquivo 7)"}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode()
@@ -2202,7 +2301,9 @@ class Handler(BaseHTTPRequestHandler):
                                     "agents_running": snap["running"],
                                     "agents_queued": snap["queued"],
                                     "local_brain": local_brain_status(),
-                                    "voz": VOICE_NAME,
+                                    "voz": VOICE_PROFILES[current_voice_profile()]["rotulo"],
+                "voz_perfil": current_voice_profile(),
+                                    "ouvinte_pc": listener_status(),
                                     "auto_update": auto_update_enabled(),
                                     "skills": SKILLS})
         if path == "/status":
@@ -2212,7 +2313,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {
                 "ok": True, "agent": "jarvis",
                 "version": VERSION, "server_version": SERVER_VERSION,
-                "voz": VOICE_NAME, "local_brain": local_brain_status(),
+                "voz": VOICE_PROFILES[current_voice_profile()]["rotulo"],
+                "voz_perfil": current_voice_profile(), "local_brain": local_brain_status(),
                 "agents_running": snap["running"],
                 "agents_queued": snap["queued"],
                 "uptime_s": int(time.monotonic() - STARTED_AT),
@@ -2231,7 +2333,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if path not in ("/ask", "/ask-stream", "/cancel-agents", "/voz"):
+        if path not in ("/ask", "/ask-stream", "/cancel-agents", "/voz",
+                        "/voz-perfil"):
             return self._send(404, {"error": "not found"})
         if not self._authorized():
             return self._send(401, {"error": "unauthorized"})
@@ -2240,6 +2343,12 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode() or "{}")
         except Exception:
             return self._send(400, {"error": "bad json"})
+        if path == "/voz-perfil":
+            pid = str(payload.get("perfil") or "").strip()
+            if not set_voice_profile(pid):
+                return self._send(400, {"error": "perfil desconhecido"})
+            return self._send(200, {"ok": True, "voz_perfil": pid,
+                                    "rotulo": VOICE_PROFILES[pid]["rotulo"]})
         if path == "/voz":
             text = str(payload.get("text") or payload.get("texto")
                        or "").strip()
@@ -2249,7 +2358,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {
                     "error": f"texto longo demais (máx {VOICE_MAX_CHARS})"})
             try:
-                audio, source = voice_mp3(text)
+                audio, source = voice_mp3(text, str(payload.get("perfil") or "") or None)
             except VoiceTimeout as exc:
                 return self._send(504, {
                     "error": "voz neural demorou demais",
