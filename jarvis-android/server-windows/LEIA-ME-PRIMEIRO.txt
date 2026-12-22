@@ -75,8 +75,11 @@ PAINEL E VOZ NO PC (v29)
 ------------------------
 O JARVIS agora tambem mora na tela do notebook: reator aceso,
 ouvindo voce chamar e respondendo nas caixas do PC.
-1. Dois cliques em 5-ABRIR-PAINEL-JARVIS.bat (abre no Chrome,
-   tela cheia; Esc sai da tela cheia, Alt+F4 fecha).
+1. Dois cliques em 5-ABRIR-PAINEL-JARVIS.bat. Ele primeiro
+   atualiza e religa o servidor na versao nova (token e memoria
+   ficam intactos) e so depois abre o painel no Chrome, tela
+   cheia; Esc sai da tela cheia, Alt+F4 fecha. Se algo falhar,
+   ele mostra o erro em portugues, sem token: pode fotografar.
 2. Primeira vez: cole a chave do arquivo 2 (fica guardada so
    neste navegador) e clique Ativar. O Chrome pede o microfone:
    clique Permitir.
@@ -98,5 +101,6 @@ ARQUIVOS
 6-PAINEL-AO-LIGAR-O-PC.bat ....... opcional: painel abre com o Windows
                                      (rode de novo pra desligar)
 detectar-python.ps1 .............. acha o Python de verdade
+sincronizar-servidor.ps1 ......... atualiza/religa o servidor (arquivos 4 e 5)
 jarvis_server.py ................. o cérebro (Python, sem instalar nada)
 iniciar-jarvis.bat / .vbs ........ ligam o servidor escondido

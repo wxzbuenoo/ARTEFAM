@@ -3,18 +3,33 @@ setlocal EnableExtensions
 title Painel JARVIS neste PC
 rem ============================================================
 rem  Abre o painel do JARVIS em tela cheia no Chrome.
+rem  Antes de abrir, sincroniza o servidor deste pacote para a
+rem  instalacao e garante que ele esta rodando na versao nova
+rem  (sem isso o painel dava "not found" no servidor antigo).
 rem  Na primeira vez: cole a chave (arquivo 2) e clique Permitir
 rem  no microfone. Depois e so falar: JARVIS, que horas sao
 rem  Pra sair da tela cheia: tecla Esc. Pra fechar: Alt+F4.
 rem ============================================================
 set "URL=http://127.0.0.1:8765/painel"
+set "DEST=%USERPROFILE%\JARVIS-Servidor"
 
-rem O servidor precisa estar de pe; se nao estiver, religa.
-powershell -NoProfile -Command "try { Invoke-RestMethod http://127.0.0.1:8765/health -TimeoutSec 3 | Out-Null; exit 0 } catch { exit 1 }"
+set "SYNC=%~dp0sincronizar-servidor.ps1"
+if not exist "%SYNC%" set "SYNC=%DEST%\sincronizar-servidor.ps1"
+if not exist "%SYNC%" (
+  echo Nao achei o sincronizar-servidor.ps1.
+  echo Extraia o zip mais novo e rode este arquivo de dentro
+  echo da pasta extraida. Pode mandar foto desta tela pra Gi.
+  pause
+  exit /b 1
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SYNC%" -PacoteDir "%~dp0" -Destino "%DEST%"
 if errorlevel 1 (
-  echo Servidor parado. Ligando ele primeiro...
-  if exist "%~dp04-TESTAR-E-LIGAR-JARVIS.bat" call "%~dp04-TESTAR-E-LIGAR-JARVIS.bat"
-  if exist "%USERPROFILE%\JARVIS-Servidor\4-TESTAR-E-LIGAR-JARVIS.bat" call "%USERPROFILE%\JARVIS-Servidor\4-TESTAR-E-LIGAR-JARVIS.bat"
+  echo.
+  echo O painel NAO foi aberto porque o servidor nao ficou pronto.
+  echo Segue o diagnostico acima. Pode mandar foto pra Gi:
+  echo nao tem token nesta tela.
+  pause
+  exit /b 1
 )
 
 set "CHROME="
