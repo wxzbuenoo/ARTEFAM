@@ -1,28 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- anel externo do núcleo -->
-    <path
-        android:strokeColor="#35c4ff"
-        android:strokeWidth="3.5"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Avatar reator arc (desenho proprio, v34: identidade visual do JARVIS): anel de luzes segmentado -->
+    <path android:strokeColor="#9fe8ff" android:strokeWidth="4"
+        android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M95.9,56.2 A42,42 0 0,1 95.2,62.0 M93.9,67.0 A42,42 0 0,1 91.7,72.4 M89.2,76.9 A42,42 0 0,1 85.7,81.6 M82.1,85.2 A42,42 0 0,1 77.5,88.8 M73.1,91.4 A42,42 0 0,1 67.7,93.7 M62.7,95.1 A42,42 0 0,1 56.9,95.9 M51.8,95.9 A42,42 0 0,1 46.0,95.2 M41.0,93.9 A42,42 0 0,1 35.6,91.7 M31.1,89.2 A42,42 0 0,1 26.4,85.7 M22.8,82.1 A42,42 0 0,1 19.2,77.5 M16.6,73.1 A42,42 0 0,1 14.3,67.7 M12.9,62.7 A42,42 0 0,1 12.1,56.9 M12.1,51.8 A42,42 0 0,1 12.8,46.0 M14.1,41.0 A42,42 0 0,1 16.3,35.6 M18.8,31.1 A42,42 0 0,1 22.3,26.4 M25.9,22.8 A42,42 0 0,1 30.5,19.2 M34.9,16.6 A42,42 0 0,1 40.3,14.3 M45.3,12.9 A42,42 0 0,1 51.1,12.1 M56.2,12.1 A42,42 0 0,1 62.0,12.8 M67.0,14.1 A42,42 0 0,1 72.4,16.3 M76.9,18.8 A42,42 0 0,1 81.6,22.3 M85.2,25.9 A42,42 0 0,1 88.8,30.5 M91.4,34.9 A42,42 0 0,1 93.7,40.3 M95.1,45.3 A42,42 0 0,1 95.9,51.1" />
+<path android:strokeColor="#35c4ff" android:strokeWidth="2.5"
         android:fillColor="#00000000"
-        android:pathData="M54,20 a34,34 0 1,0 0.01,0" />
-    <!-- marcas HUD -->
-    <path
-        android:strokeColor="#35c4ff"
-        android:strokeWidth="3"
-        android:strokeLineCap="round"
-        android:pathData="M54,12 v7 M54,89 v7 M12,54 h7 M89,54 h7" />
-    <!-- anel interno -->
-    <path
-        android:strokeColor="#9fe8ff"
-        android:strokeWidth="2.5"
-        android:fillColor="#00000000"
-        android:pathData="M54,32 a22,22 0 1,0 0.01,0" />
-    <!-- núcleo -->
-    <path android:fillColor="#9fe8ff" android:pathData="M54,43 a11,11 0 1,0 0.01,0" />
-    <path android:fillColor="#ffffff" android:pathData="M54,48.5 a5.5,5.5 0 1,0 0.01,0" />
+        android:pathData="M54,21 a33,33 0 1,0 0.01,0" />
+<path android:strokeColor="#c8f5ff" android:strokeWidth="2.5"
+        android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M54,34 L71,66 L37,66 Z" />
+<path android:fillColor="#e6fcff" android:pathData="M54,46 a8,8 0 1,0 0.01,0" />
 </vector>

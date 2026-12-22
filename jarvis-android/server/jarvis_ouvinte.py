@@ -39,7 +39,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-OUVINTE_VERSION = "32"
+OUVINTE_VERSION = "34"
 HERE = Path(__file__).resolve().parent
 MODELO_DIR = HERE / "modelo-voz"
 MODELO_NOME = "vosk-model-small-pt-0.3"
@@ -68,7 +68,8 @@ def log(msg):
 # v32: nível real captado (pra revisão completa dizer se o mic
 # tá baixo/ruidoso) e qual microfone foi escolhido.
 NIVEL = {"pico_db": -90.0, "ruido_db": -90.0, "ganho": 1.0,
-         "microfone": ""}
+         "microfone": "", "ultimo_texto": "", "ultimo_wake": "",
+         "frames": 0, "pico_janela_db": -90.0}
 
 
 def status(ouvindo, erro=""):
@@ -80,6 +81,9 @@ def status(ouvindo, erro=""):
             "mic_ruido_db": round(NIVEL["ruido_db"], 1),
             "mic_ganho": round(NIVEL["ganho"], 2),
             "microfone": NIVEL["microfone"],
+            "ultimo_texto": NIVEL["ultimo_texto"],
+            "ultimo_wake": NIVEL["ultimo_wake"],
+            "frames": NIVEL["frames"],
         }), encoding="utf-8")
     except OSError:
         pass
@@ -126,9 +130,10 @@ class GanhoAutomatico:
         if rms < self.ruido_rms * 1.6:
             self.ruido_rms = 0.97 * self.ruido_rms + 0.03 * max(rms, 1.0)
         NIVEL["ruido_db"] = 20 * math.log10(max(self.ruido_rms, 1) / 32768)
-        NIVEL["pico_db"] = max(
-            NIVEL["pico_db"] - 0.02,
-            20 * math.log10(pico / 32768))
+        pico_db = 20 * math.log10(pico / 32768)
+        NIVEL["pico_db"] = max(NIVEL["pico_db"] - 0.02, pico_db)
+        NIVEL["pico_janela_db"] = max(NIVEL["pico_janela_db"], pico_db)
+        NIVEL["frames"] += 1
         # Só ajusta ganho quando há fala acima do ruído.
         if rms > max(self.ruido_rms * 2.2, 90.0):
             desejado = self.ALVO_RMS / rms
@@ -351,13 +356,28 @@ def perguntar(comando):
     bruto = _post("/ask", {"text": comando,
                            "context": "ouvinte nativo do PC da marcenaria"})
     res = json.loads(bruto.decode("utf-8", "replace"))
-    return (res.get("reply") or res.get("resposta") or res.get("text")
-            or "Feito, senhor.")
+    return ((res.get("reply") or res.get("resposta")
+             or res.get("text") or "Feito, senhor."),
+            res.get("voz_preview") or None)
 
 
-def falar(texto):
-    """Toca a resposta na caixa de som, na voz nova (POST /voz)."""
-    mp3 = _post("/voz", {"text": texto}, timeout=30)
+def falar(texto, perfil=None):
+    """Toca a resposta na caixa de som, na voz nova (POST /voz).
+    v34: se a voz neural falhar, cai pra voz do Windows (SAPI) e
+    registra — nunca fica mudo sem deixar rastro."""
+    try:
+        mp3 = _post("/voz", {"text": texto, "perfil": perfil or ""},
+                    timeout=30)
+    except Exception as exc:
+        log(f"voz neural falhou ({exc}); falando com a voz do Windows.")
+        if sys.platform.startswith("win"):
+            ps = ("Add-Type -AssemblyName System.Speech; "
+                  "$v = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                  "$v.Speak([Console]::In.ReadToEnd())")
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                           input=texto, text=True, timeout=60,
+                           check=False)
+        return
     arquivo = HERE / "ouvinte-fala.mp3"
     arquivo.write_bytes(mp3)
     if sys.platform.startswith("win"):
@@ -397,9 +417,9 @@ def _auto_atualizar():
     """Mesmo canal do servidor: URL fixa do repositório do Lucas."""
     if os.environ.get("JARVIS_NO_AUTO_UPDATE") == "1":
         return
-    time.sleep(60)  # v31: primeira checagem logo ao ligar
+    time.sleep(20)  # v34: checa logo (antes dormia 15 min e o
+    # notebook ficou preso no ouvinte v30 sem ganho/selecao de mic)
     while True:
-        time.sleep(15 * 60)  # v31: a cada 15 min (era 6h)
         try:
             req = urllib.request.Request(
                 UPDATE_URL, headers={"User-Agent": "jarvis-ouvinte"})
@@ -421,7 +441,77 @@ def _auto_atualizar():
             os.execv(sys.executable, [sys.executable, str(alvo)])
         except Exception as exc:    # nunca derruba a escuta
             log(f"autoatualização do ouvinte falhou ({exc}); sigo ouvindo.")
+        time.sleep(15 * 60)
 
+
+
+# --------------------------------------- v34: ouvido forte (Whisper)
+# Lu autorizou 1-2 GB de RAM (2026-12-22): o Vosk pequeno continua
+# de sentinela offline (leve, sempre ouvindo), mas o COMANDO e
+# transcrito pelo Whisper small int8 (~0,5-1 GB), que entende voz
+# normal de longe muito melhor. Instala/baixa em segundo plano DEPOIS
+# que a escuta ja comecou; se falhar, o comando do Vosk vale igual
+# (nunca fica surdo esperando download).
+WHISPER = {"modelo": None, "pronto": False, "erro": ""}
+
+
+def _whisper_preparar():
+    try:
+        try:
+            import faster_whisper  # noqa: F401
+        except Exception:
+            log("ouvido forte: instalando faster-whisper em segundo "
+                "plano (a escuta continua no modelo leve)...")
+            proc = subprocess.run(
+                [sys.executable, "-m", "pip", "install",
+                 "--disable-pip-version-check", "--timeout", "60",
+                 "--retries", "2", "faster-whisper"],
+                capture_output=True, text=True, timeout=600)
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"pip faster-whisper codigo {proc.returncode}")
+        from faster_whisper import WhisperModel
+        log("ouvido forte: carregando Whisper small int8 "
+            "(baixa ~500 MB uma vez, usa a RAM autorizada)...")
+        WHISPER["modelo"] = WhisperModel(
+            "small", device="cpu", compute_type="int8",
+            cpu_threads=2,
+            download_root=str(HERE / "modelo-whisper"))
+        WHISPER["pronto"] = True
+        log("ouvido forte pronto: comando transcrito pelo Whisper.")
+    except Exception as exc:
+        WHISPER["erro"] = str(exc)
+        log(f"ouvido forte nao subiu ({exc}); sigo com o modelo leve.")
+
+
+def _whisper_transcrever(audio_bytes):
+    """audio int16 16 kHz mono -> texto, ou '' se nao der."""
+    if not WHISPER["pronto"] or len(audio_bytes) < 16000:
+        return ""
+    try:
+        import numpy as np
+        amostras = np.frombuffer(audio_bytes, dtype=np.int16)
+        audio = amostras.astype(np.float32) / 32768.0
+        segmentos, _info = WHISPER["modelo"].transcribe(
+            audio, language="pt", beam_size=1, vad_filter=True,
+            initial_prompt="Jarvis, senhor, Artefam, marcenaria, "
+                           "servidor, orcamento, Spotify.")
+        return " ".join(seg.text for seg in segmentos).strip()
+    except Exception as exc:
+        log(f"ouvido forte falhou na transcricao ({exc}).")
+        return ""
+
+
+def _comando_do_whisper(texto):
+    """Tira o nome do comeco e devolve o comando, ou ''."""
+    t = normalizar(texto)
+    for prefixo in ("jarvis", "ja aviso", "ja vice", "ja vico",
+                    "djavis", "garvis"):
+        if t == prefixo:
+            return ""
+        if t.startswith(prefixo + " "):
+            return t[len(prefixo) + 1:].strip()
+    return t
 
 # ------------------------------------------------------------- escuta
 def _instancia_unica():
@@ -444,18 +534,12 @@ def _instancia_unica():
     return True
 
 
-def _escolher_microfone(sd):
-    """v32: melhor microfone disponível, não só o padrão.
-
-    Prefere microfone/headset de verdade; evita mixagem estéreo e
-    dispositivos virtuais (que ouvem o próprio PC, não o Lucas).
-    Sem candidato claro, usa o padrão do Windows.
-    """
+def _candidatos_microfone(sd):
     try:
         dispositivos = sd.query_devices()
         padrao = sd.default.device[0]
     except Exception:
-        return None, "padrão do Windows"
+        return [], None
     candidatos = []
     for i, d in enumerate(dispositivos):
         if d.get("max_input_channels", 0) < 1:
@@ -470,12 +554,58 @@ def _escolher_microfone(sd):
             pontos += 3
         if i == padrao:
             pontos += 2
-        if d.get("max_input_channels", 0) >= 2:
-            pontos += 1
-        candidatos.append((pontos, i, d.get("name") or str(i)))
-    if not candidatos:
-        return None, "padrão do Windows"
+        candidatos.append((pontos, i, d.get("name") or str(i),
+                           d.get("default_samplerate") or 16000))
     candidatos.sort(reverse=True)
+    return candidatos, padrao
+
+
+def _medir_microfone(sd, indice, segundos=1.2):
+    """RMS/picos reais de um dispositivo. -90 dB = silencio total
+    (mic errado, mudo ou sem permissao) — era o buraco do v30:
+    'ouvindo' sem nenhum sinal e nenhum log dizendo isso."""
+    try:
+        with sd.RawInputStream(samplerate=16000, blocksize=1600,
+                               dtype="int16", channels=1,
+                               device=indice) as stream:
+            pico = 0
+            soma = 0.0
+            total = 0
+            for _ in range(int(segundos * 10)):
+                bloco, _overflow = stream.read(1600)
+                amostras = array.array("h")
+                amostras.frombytes(bytes(bloco))
+                if amostras:
+                    pico = max(pico, max(abs(v) for v in amostras))
+                    soma += sum(v * v for v in amostras)
+                    total += len(amostras)
+            rms = math.sqrt(soma / total) if total else 0.0
+            return (20 * math.log10(max(pico, 1) / 32768),
+                    20 * math.log10(max(rms, 1) / 32768))
+    except Exception as exc:
+        log(f"microfone {indice} nao abriu: {exc}")
+        return (-90.0, -90.0)
+
+
+def _escolher_microfone(sd):
+    """v34: TESTA cada microfone e escolhe o que tem sinal de
+    verdade, registrando todos os niveis no log. Antes escolhia
+    pelo nome e podia ficar ouvindo um dispositivo mudo pra sempre."""
+    candidatos, _padrao = _candidatos_microfone(sd)
+    if not candidatos:
+        return None, "padrao do Windows"
+    melhor = None
+    for _pontos, i, nome, _sr in candidatos[:6]:
+        pico_db, rms_db = _medir_microfone(sd, i)
+        log(f"microfone testado: {nome} pico {pico_db:.0f} dB "
+            f"media {rms_db:.0f} dB")
+        if melhor is None or pico_db > melhor[0]:
+            melhor = (pico_db, i, nome)
+    if melhor and melhor[0] > -70:
+        return melhor[1], melhor[2]
+    log("ATENCAO: nenhum microfone com sinal. Confira o microfone "
+        "nas configuracoes do Windows (Privacidade > Microfone) e "
+        "se nao esta mudo. Sigo ouvindo e retesto sozinho.")
     return candidatos[0][1], candidatos[0][2]
 
 
@@ -505,12 +635,17 @@ def ouvir():
     rec_wake = KaldiRecognizer(modelo, 16000, gramatica_wake)
     acordado_ate = 0.0
     ganho = GanhoAutomatico()
+    threading.Thread(target=_whisper_preparar, daemon=True).start()
+    audio_recente = []          # ~30 s pra transcricao forte
+    audio_recente_bytes = 0
     dispositivo, nome_mic = _escolher_microfone(sd)
     NIVEL["microfone"] = nome_mic
     log(f"ouvindo em segundo plano pelo microfone: {nome_mic}. "
         "Só ajo depois de ouvir JARVIS, em voz normal.")
     status(True)
     ultimo_status = time.time()
+    ultimo_log_nivel = time.time()
+    inicio_silencio = time.time()
     with sd.RawInputStream(samplerate=16000, blocksize=1600,
                            dtype="int16", channels=1,
                            device=dispositivo, callback=callback):
@@ -523,9 +658,30 @@ def ouvir():
             # v32: ganho automático antes do modelo — voz normal
             # de longe sobe pro nível que ele entende, sem gritar.
             bloco = ganho.processar(bloco)
-            if time.time() - ultimo_status > 30:
+            audio_recente.append(bloco)
+            audio_recente_bytes += len(bloco)
+            while audio_recente_bytes > 16000 * 2 * 30:
+                audio_recente_bytes -= len(audio_recente.pop(0))
+            if NIVEL["pico_janela_db"] > -55:
+                inicio_silencio = time.time()
+            if time.time() - ultimo_status > 10:
                 ultimo_status = time.time()
                 status(True)        # nível do mic pro diagnóstico
+            if time.time() - ultimo_log_nivel > 60:
+                ultimo_log_nivel = time.time()
+                log(f"nivel do mic ({NIVEL['microfone']}): pico "
+                    f"{NIVEL['pico_janela_db']:.0f} dB, ruido "
+                    f"{NIVEL['ruido_db']:.0f} dB, ganho "
+                    f"x{NIVEL['ganho']:.1f}, ouvido forte: "
+                    f"{'pronto' if WHISPER['pronto'] else 'nao'}")
+                NIVEL["pico_janela_db"] = -90.0
+            if time.time() - inicio_silencio > 90:
+                # 90 s sem nenhum sinal: mic errado/mudo. Sai do
+                # stream e o vigia retesta todos os microfones.
+                log("90 s sem sinal de microfone; retestando os "
+                    "dispositivos pra achar um com sinal.")
+                status(True, "microfone sem sinal; retestando")
+                return
             # Wake word em paralelo (gramática restrita).
             if rec_wake.AcceptWaveform(bloco):
                 texto_wake = json.loads(
@@ -538,7 +694,9 @@ def ouvir():
                         "vice", "vico", "ja vice", "ja vico",
                         "ja aviso", "ja viste", "ja vi isso", "aviso"):
                 acordado_ate = time.time() + 20
+                NIVEL["ultimo_wake"] = texto_wake
                 log(f"ouvi o nome ({texto_wake}); esperando o comando.")
+                status(True)
             if not rec.AcceptWaveform(bloco):
                 # v32: parcial com o nome já acorda a janela — de
                 # longe o resultado final às vezes vem mastigado.
@@ -551,27 +709,48 @@ def ouvir():
                     tipo_p, _ = detectar(parcial, acordado=False)
                     if tipo_p in ("acordou", "comando"):
                         acordado_ate = time.time() + 20
+                        NIVEL["ultimo_wake"] = parcial
                         log("ouvi o nome (parcial); esperando o comando.")
+                        status(True)
                 continue
             texto = json.loads(rec.Result()).get("text", "").strip()
             if not texto:
                 continue
+            NIVEL["ultimo_texto"] = texto
             acordado = time.time() < acordado_ate
             tipo, comando = detectar(texto, acordado)
+            log(f"ouvi: {texto!r} -> {tipo}"
+                + (f" comando={comando!r}" if comando else ""))
+            status(True)
             if tipo == "ignorar":
                 continue
             if tipo == "acordou":
                 acordado_ate = time.time() + 20
-                log("ouvi o nome; esperando o comando.")
+                NIVEL["ultimo_wake"] = texto
+                # v34: responde ao chamado ("Jarvis." -> "Pois nao,
+                # senhor.") pra ele saber que ouviu, igual ao filme.
+                try:
+                    falar("Pois não, senhor.")
+                except Exception as exc:
+                    log(f"nao consegui responder ao chamado ({exc}).")
+                while not fila.empty():
+                    fila.get_nowait()
                 continue
             # comando de verdade: cérebro local -> voz na caixa de som
             # v32 conversa contínua: depois de responder, janela de
             # 15s pra emendar sem repetir o nome gritando.
             acordado_ate = time.time() + 15
             log(f"comando ouvido: {comando!r}")
+            # v34 ouvido forte: retranscreve o audio recente com o
+            # Whisper; se sair comando plausivel, ele manda.
+            forte = _comando_do_whisper(
+                _whisper_transcrever(b"".join(audio_recente[-160:])))
+            if forte and len(forte) >= 3:
+                log(f"ouvido forte entendeu: {forte!r}")
+                comando = forte
             try:
-                resposta = perguntar(comando)
-                falar(resposta)
+                resposta, voz_preview = perguntar(comando)
+                falar(resposta, voz_preview)
             except Exception as exc:
                 log(f"não consegui responder ({exc}).")
                 status(True, f"última resposta falhou: {exc}")

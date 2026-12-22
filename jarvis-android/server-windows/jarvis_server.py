@@ -87,7 +87,7 @@ HOST = os.environ.get("JARVIS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("JARVIS_PORT", "8765"))
 LOCK = threading.Lock()  # só em volta de load/save/mutação da memória
 
-SERVER_VERSION = "33"
+SERVER_VERSION = "34"
 VERSION = int(SERVER_VERSION)
 STARTED_AT = time.monotonic()
 MAX_WORKERS = 5
@@ -521,7 +521,7 @@ def ask_stream(text, context=""):
     {"done": True, "reply": ...}."""
     t = norm(text)
     plain_brain = not (
-        voice_profile_from_command(t)
+        voice_profile_from_command(t) or voice_catalog_command(t)
         or re.search(r"\b(que horas|hora agora|horas sao|que dia|data de hoje)\b", t)
         or re.search(r"\b(que versao|qual sua versao|versao voce esta)\b", t)
         or re.search(r"\b(cancela|cancelar|para|parar)\b.*\bagentes\b", t)
@@ -1727,6 +1727,10 @@ def _clean_fragment(text):
 
 def ask(text, context=""):
     t = norm(text)
+    catalogo = voice_catalog_command(t)
+    if catalogo:
+        return {**catalogo, "skills": SKILLS,
+                "agents": agents_snapshot()}
     perfil = voice_profile_from_command(t)
     if perfil:
         set_voice_profile(perfil)
@@ -1830,7 +1834,22 @@ VOICE_PROFILES = {
                "pitch": "-2%", "rotulo": "voz normal (Antônio natural)"},
     "grave": {"nome": "pt-PT-DuarteNeural", "rate": "-8%",
               "pitch": "-8%", "rotulo": "voz grave (Duarte)"},
+    "francisca": {"nome": "pt-BR-FranciscaNeural", "rate": "-2%",
+                  "pitch": "-4%",
+                  "rotulo": "voz Francisca (feminina brasileira)"},
+    "thalita": {"nome": "pt-BR-ThalitaNeural", "rate": "-2%",
+                "pitch": "-2%",
+                "rotulo": "voz Thalita (feminina brasileira)"},
+    "raquel": {"nome": "pt-PT-RaquelNeural", "rate": "-2%",
+               "pitch": "-4%",
+               "rotulo": "voz Raquel (feminina de Portugal)"},
 }
+# v34 catalogo de vozes (Lu: "coloca aquele negocio pra ficar
+# mudando a voz dele igual tem como mudar a sua"): ordem numerada
+# estavel pra "voz 1".."voz 6", previa sem trocar, "usa essa voz".
+VOICE_CATALOG = ["filme", "normal", "grave", "francisca",
+                 "thalita", "raquel"]
+VOICE_PREVIEW_FILE = HERE / "voz-previa.txt"
 VOICE_PROFILE_FILE = HERE / "voz-perfil.txt"
 
 
@@ -1856,6 +1875,9 @@ def voice_profile_from_command(t):
     """t já normalizado. Retorna id do perfil ou None."""
     if "voz" not in t:
         return None
+    m = re.search(r"\bvoz (\d)\b", t)
+    if m and 1 <= int(m.group(1)) <= len(VOICE_CATALOG):
+        return VOICE_CATALOG[int(m.group(1)) - 1]
     if re.search(r"\bvoz (do filme|jarvis|padrao)\b", t) or \
             "volta pra voz do filme" in t:
         return "filme"
@@ -1863,7 +1885,58 @@ def voice_profile_from_command(t):
         return "normal"
     if re.search(r"\bvoz (grave|grossa|duarte|portugal)\b", t):
         return "grave"
+    if "francisca" in t:
+        return "francisca"
+    if "thalita" in t or "talita" in t:
+        return "thalita"
+    if "raquel" in t:
+        return "raquel"
     return None
+
+
+def voice_catalog_command(t):
+    """v34: catalogo/previa de vozes. Retorna dict de resposta ou None.
+    t ja normalizado. Previa NAO troca a voz: devolve voz_preview
+    pra quem fala tocar a amostra naquela voz."""
+    if re.search(r"\b(quais|mostra|lista|catalogo|opcoes)\b.*\bvoz", t) \
+            or t in ("vozes", "catalogo de vozes", "mostra as vozes"):
+        itens = "; ".join(
+            f"{i + 1} {VOICE_PROFILES[p]['rotulo']}"
+            for i, p in enumerate(VOICE_CATALOG))
+        return {"reply": (f"Vozes, senhor: {itens}. Fala testa voz "
+                          "e o numero pra ouvir, ou voz e o numero "
+                          "pra trocar."),
+                "agent": "Agente Voz"}
+    m = re.search(r"\b(testa|testar|ouvir|previa)\b.*\bvoz\s*(\d)?", t)
+    if m and "voz" in t:
+        pid = voice_profile_from_command(t)
+        if pid:
+            try:
+                VOICE_PREVIEW_FILE.write_text(pid, encoding="utf-8")
+            except OSError:
+                pass
+            return {"reply": ("Pois nao, senhor. Esta e a "
+                              f"{VOICE_PROFILES[pid]['rotulo']}. "
+                              "Se quiser ficar com ela, fala: "
+                              "usa essa voz."),
+                    "agent": "Agente Voz", "voz_preview": pid}
+    if re.search(r"\b(usa|fica com|quero) essa voz\b", t):
+        try:
+            pid = VOICE_PREVIEW_FILE.read_text(
+                encoding="utf-8").strip()
+        except OSError:
+            pid = ""
+        if pid in VOICE_PROFILES:
+            set_voice_profile(pid)
+            return {"reply": (f"Pronto, senhor. Agora falo na "
+                              f"{VOICE_PROFILES[pid]['rotulo']}."),
+                    "agent": "Agente Voz", "voz_perfil": pid}
+        return {"reply": ("Testa uma voz antes, senhor: fala "
+                          "testa voz e o numero."),
+                "agent": "Agente Voz"}
+    return None
+
+
 VOICE_MAX_CHARS = 600
 VOICE_TIMEOUT = 8           # s no total por frase (curto de propósito)
 VOICE_CACHE_DIR = HERE / "voz_cache"

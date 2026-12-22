@@ -9,7 +9,7 @@ export JAVA_HOME="${JAVA_HOME:-$HOME/jdk17}"
 export PATH="$JAVA_HOME/bin:$PATH"
 BT="$HOME/android-sdk/build-tools/35.0.0"
 ANDROID_JAR="$HOME/android-sdk/platforms/android-35/android.jar"
-OUT="${1:-jarvis-v33.apk}"
+OUT="${1:-jarvis-v34.apk}"
 WORK="$(mktemp -d /tmp/jarvis-build-XXXXXX)"
 echo "build em $WORK -> $OUT"
 

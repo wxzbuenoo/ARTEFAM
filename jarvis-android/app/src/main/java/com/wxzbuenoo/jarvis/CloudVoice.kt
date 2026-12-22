@@ -63,6 +63,15 @@ object CloudVoice {
             "pt-BR-AntonioNeural", "-2%", "-2%"),
         VoiceOption("cloud:grave", "voz grave (Duarte)",
             "pt-PT-DuarteNeural", "-8%", "-8%"),
+        VoiceOption("cloud:francisca",
+            "voz Francisca (feminina brasileira)",
+            "pt-BR-FranciscaNeural", "-2%", "-4%"),
+        VoiceOption("cloud:thalita",
+            "voz Thalita (feminina brasileira)",
+            "pt-BR-ThalitaNeural", "-2%", "-2%"),
+        VoiceOption("cloud:raquel",
+            "voz Raquel (feminina de Portugal)",
+            "pt-PT-RaquelNeural", "-2%", "-4%"),
         VoiceOption("cloud:google", "Google natural (reserva)", null)
     )
 
@@ -70,7 +79,8 @@ object CloudVoice {
 
     /** id salvo antigo -> perfil novo. */
     fun resolveId(id: String): String = when (id) {
-        "cloud:filme", "cloud:normal", "cloud:grave" -> id
+        "cloud:filme", "cloud:normal", "cloud:grave",
+        "cloud:francisca", "cloud:thalita", "cloud:raquel" -> id
         "cloud:duarte" -> "cloud:grave"
         else -> DEFAULT_VOICE
     }
@@ -79,9 +89,22 @@ object CloudVoice {
         resolveId(voiceId).removePrefix("cloud:")
 
     /** Comando falado -> perfil, ou null. command já normalizado. */
+    /** v34 catalogo numerado, mesma ordem do servidor. */
+    val CATALOG = listOf("cloud:filme", "cloud:normal",
+        "cloud:grave", "cloud:francisca", "cloud:thalita",
+        "cloud:raquel")
+
     fun profileFromCommand(command: String): String? {
         if (!command.contains("voz")) return null
+        Regex("\\bvoz (\\d)\\b").find(command)?.let { m ->
+            val n = m.groupValues[1].toIntOrNull() ?: 0
+            if (n in 1..CATALOG.size) return CATALOG[n - 1]
+        }
         return when {
+            command.contains("francisca") -> "cloud:francisca"
+            command.contains("thalita") ||
+                command.contains("talita") -> "cloud:thalita"
+            command.contains("raquel") -> "cloud:raquel"
             Regex("\\bvoz (do filme|jarvis|padrao)\\b")
                 .containsMatchIn(command) -> "cloud:filme"
             Regex("\\bvoz (normal|natural|antonio)\\b")

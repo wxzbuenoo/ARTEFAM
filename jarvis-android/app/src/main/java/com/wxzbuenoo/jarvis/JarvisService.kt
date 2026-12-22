@@ -2619,6 +2619,40 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         if (now <= awakeUntil) {
             awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         }
+        // v34: catalogo de vozes igual ao da Gi — lista, previa
+        // sem trocar ("testa voz 4") e troca ("voz 4").
+        if (Regex("\\b(quais|mostra|lista|catalogo|opcoes)\\b.*\\bvoz")
+                .containsMatchIn(command) ||
+            command == "vozes" || command == "mostra as vozes"
+        ) {
+            val itens = CloudVoice.CATALOG.mapIndexed { i, id ->
+                "${i + 1} ${CloudVoice.labelFor(id)}"
+            }.joinToString("; ")
+            speak("Vozes, senhor: $itens. Fala testa voz e o " +
+                "numero pra ouvir, ou voz e o numero pra trocar.",
+                long = true)
+            return
+        }
+        if (command.contains("voz") &&
+            Regex("\\b(testa|testar|ouvir|previa)\\b")
+                .containsMatchIn(command)
+        ) {
+            CloudVoice.profileFromCommand(command)?.let { previa ->
+                val anterior = Prefs.selectedVoice(this)
+                Prefs.setSelectedVoice(this, previa)
+                speak("Pois nao, senhor. Esta e a " +
+                    CloudVoice.labelFor(previa) +
+                    ". Se quiser ficar com ela, fala: voz " +
+                    (CloudVoice.CATALOG.indexOf(previa) + 1) + ".")
+                Thread {
+                    Thread.sleep(6000)
+                    if (Prefs.selectedVoice(this) == previa) {
+                        Prefs.setSelectedVoice(this, anterior)
+                    }
+                }.apply { isDaemon = true; start() }
+                return
+            }
+        }
         // v30: perfis de voz por comando (sem seletor na tela).
         // Salva no aparelho e no servidor: vale celular + PC, e a
         // confirmação já sai na voz nova.

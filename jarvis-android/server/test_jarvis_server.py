@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Testes locais do servidor JARVIS v33 (sem rede, memória temporária).
+"""Testes locais do servidor JARVIS v34 (sem rede, memória temporária).
 
 Rodar: python3 -m unittest test_jarvis_server -v   (nesta pasta)
 """
@@ -201,10 +201,10 @@ class JarvisTest(unittest.TestCase):
             with urllib.request.urlopen(base + "/health",
                                         timeout=5) as resp:
                 health = json.loads(resp.read().decode())
-            self.assertEqual(health["version"], 33)
+            self.assertEqual(health["version"], 34)
             self.assertEqual(health["voz_perfil"], "filme")
             self.assertIn("voz do filme", health["voz"])
-            self.assertEqual(health["server_version"], "33")
+            self.assertEqual(health["server_version"], "34")
             self.assertIn("auto_update", health)
             self.assertIn("agents_running", health)
             self.assertEqual(health["local_brain"], "desligado")
@@ -442,29 +442,29 @@ class JarvisTest(unittest.TestCase):
             encoding="utf-8")
 
         def candidate(version, extra=""):
-            return real.replace('SERVER_VERSION = "33"',
+            return real.replace('SERVER_VERSION = "34"',
                                 f'SERVER_VERSION = "{version}"') + extra
 
         # igual e menor: não troca
-        for version in ("33", "29"):
+        for version in ("34", "29"):
             new_v, refusal = srv.validate_candidate(candidate(version))
             self.assertIsNone(new_v)
             self.assertIn("já está", refusal)
         # quebrado: não compila
         new_v, refusal = srv.validate_candidate(
-            candidate("34", "\ndef quebrado(:\n"))
+            candidate("35", "\ndef quebrado(:\n"))
         self.assertIsNone(new_v)
         self.assertIn("não compila", refusal)
         # sem SERVER_VERSION / tamanho implausível
         self.assertIsNone(srv.validate_candidate("x" * 20000)[0])
-        self.assertIsNone(srv.validate_candidate(candidate("34")[:500])[0])
+        self.assertIsNone(srv.validate_candidate(candidate("35")[:500])[0])
         # válido
-        self.assertEqual(srv.validate_candidate(candidate("34")),
-                         (34, None))
+        self.assertEqual(srv.validate_candidate(candidate("35")),
+                         (35, None))
 
         tmp = Path(self.tmp.name)
         server_file = tmp / "jarvis_server.py"
-        server_file.write_text(candidate("33"), encoding="utf-8")
+        server_file.write_text(candidate("34"), encoding="utf-8")
         token_file = tmp / "token.txt"
         token_file.write_text("segredo-dele", encoding="utf-8")
         memory_file = tmp / "jarvis_memory.json"
@@ -493,39 +493,39 @@ class JarvisTest(unittest.TestCase):
 
             # versão igual vinda do "GitHub": arquivo intacto
             result = srv.check_and_update(
-                fetch_fn=lambda: candidate("33"),
+                fetch_fn=lambda: candidate("34"),
                 preflight_fn=lambda s, v: (True, ""),
                 restart_fn=restarts.append)
             self.assertFalse(result["updated"])
-            self.assertIn('SERVER_VERSION = "33"',
+            self.assertIn('SERVER_VERSION = "34"',
                           server_file.read_text(encoding="utf-8"))
             self.assertEqual(restarts, [])
 
             # pré-voo reprova: arquivo intacto
             result = srv.check_and_update(
-                fetch_fn=lambda: candidate("34"),
+                fetch_fn=lambda: candidate("35"),
                 preflight_fn=lambda s, v: (False, "caiu ao subir"),
                 restart_fn=restarts.append)
             self.assertFalse(result["updated"])
-            self.assertIn('SERVER_VERSION = "33"',
+            self.assertIn('SERVER_VERSION = "34"',
                           server_file.read_text(encoding="utf-8"))
 
             # válido: troca, backup da antiga, estado, token/memória sãos
             result = srv.check_and_update(
-                fetch_fn=lambda: candidate("34"),
+                fetch_fn=lambda: candidate("35"),
                 preflight_fn=lambda s, v: (True, ""),
                 restart_fn=restarts.append)
             self.assertTrue(result["updated"])
-            self.assertEqual(restarts, [34])
-            self.assertIn('SERVER_VERSION = "34"',
+            self.assertEqual(restarts, [35])
+            self.assertIn('SERVER_VERSION = "35"',
                           server_file.read_text(encoding="utf-8"))
-            self.assertIn('SERVER_VERSION = "33"',
+            self.assertIn('SERVER_VERSION = "34"',
                           (tmp / "jarvis_server.py.bak").read_text(
                               encoding="utf-8"))
             state = json.loads((tmp / "jarvis_update_state.json")
                                .read_text(encoding="utf-8"))
-            self.assertEqual(state["last_update"]["from"], "33")
-            self.assertEqual(state["last_update"]["to"], "34")
+            self.assertEqual(state["last_update"]["from"], "34")
+            self.assertEqual(state["last_update"]["to"], "35")
             self.assertEqual(token_file.read_text(encoding="utf-8"),
                              "segredo-dele")
             self.assertEqual(memory_file.read_text(encoding="utf-8"),
@@ -577,8 +577,8 @@ class JarvisTest(unittest.TestCase):
                 headers={"Authorization": "Bearer " + srv.TOKEN})
             with urllib.request.urlopen(req, timeout=5) as resp:
                 status = json.loads(resp.read().decode())
-            self.assertEqual(status["server_version"], "33")
-            self.assertEqual(status["version"], 33)
+            self.assertEqual(status["server_version"], "34")
+            self.assertEqual(status["version"], 34)
             self.assertIn("enabled", status["auto_update"])
             self.assertIn("last_update", status["auto_update"])
         finally:
@@ -639,8 +639,8 @@ class JarvisTest(unittest.TestCase):
         self.assertEqual(abertos, ["spotify:collection:tracks"])
         self.assertIn("curtidas", fala)
 
-    def test_sync_backup_restore_v33(self):
-        # v33: ajustes sobem, segredo nunca, backup+restaurar volta.
+    def test_sync_backup_restore_v34(self):
+        # v34: ajustes sobem, segredo nunca, backup+restaurar volta.
         old_sync, old_backup = srv.SYNC_FILE, srv.BACKUP_FILE
         srv.SYNC_FILE = Path(self.tmp.name) / "jarvis_sync.json"
         srv.BACKUP_FILE = Path(self.tmp.name) / "jarvis_backup.json"
