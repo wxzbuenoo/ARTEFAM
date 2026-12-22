@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ULTRON v2 — recriado do zero a pedido do Lu (2026-12-22).
+ULTRON v3 — recriado do zero a pedido do Lu (2026-12-22).
 
 Simples de proposito, depois de dois dias de cabeca quente:
 UM arquivo so no notebook faz tudo — ouve em segundo plano,
@@ -49,7 +49,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "2"
+VERSION = "3"
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("ULTRON_PORT", "8777"))
 MODELO_DIR = HERE / "modelo-voz"
@@ -1436,7 +1436,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
-        if path in ("/painel", "/"):
+        if path in ("/painel", "/panel", "/"):
             body = PAINEL.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1480,11 +1480,73 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(mp3)
 
 
+# ------------------------------------------------- autostart v3
+# O autoupdate so troca este arquivo; entao o vigia vai embutido
+# aqui e se instala sozinho na primeira subida da v3: atalho no
+# Startup (login), tarefa agendada com reinicio em falha e
+# atalho ULTRON na area de trabalho (abre o painel ja pronto).
+VIGIA_FONTE = '#!/usr/bin/env python3\n"""Vigia do ULTRON v3: sobe sozinho e se recupera.\n\n- Roda escondido (pythonw) desde o login do Windows.\n- Se o ultron.py cair ou o /health parar de responder, religa.\n- Instancia unica: um segundo vigia sai na hora (trava de arquivo).\n- Com --painel: garante o servidor no ar, espera o /health\n  responder e so entao abre o painel no navegador (nunca da\n  ERR_CONNECTION_REFUSED por abrir cedo demais).\n"""\nimport json\nimport os\nimport subprocess\nimport sys\nimport time\nimport urllib.request\nimport webbrowser\nfrom pathlib import Path\n\nHERE = Path(__file__).resolve().parent\nPORT = int(os.environ.get("ULTRON_PORT", "8777"))\nHEALTH = f"http://127.0.0.1:{PORT}/health"\nPAINEL = f"http://127.0.0.1:{PORT}/painel"\nLOG = HERE / "vigia-log.txt"\n\n\ndef log(msg):\n    try:\n        with LOG.open("a", encoding="utf-8") as f:\n            f.write(f"[{time.strftime(\'%d/%m %H:%M:%S\')}] {msg}\\n")\n    except OSError:\n        pass\n\n\ndef saude():\n    try:\n        with urllib.request.urlopen(HEALTH, timeout=3) as r:\n            d = json.loads(r.read().decode())\n        return d if d.get("agent") == "ultron" else None\n    except Exception:\n        return None\n\n\ndef pythonw():\n    exe = Path(sys.executable)\n    w = exe.with_name("pythonw.exe")\n    return str(w) if w.exists() else str(exe)\n\n\ndef ligar():\n    flags = 0\n    if os.name == "nt":\n        flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS\n    subprocess.Popen([pythonw(), str(HERE / "ultron.py")],\n                     cwd=str(HERE), creationflags=flags,\n                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n    log("ultron.py ligado pelo vigia.")\n\n\ndef esperar_saude(segundos=90):\n    fim = time.time() + segundos\n    while time.time() < fim:\n        if saude():\n            return True\n        time.sleep(1)\n    return False\n\n\ndef trava_unica():\n    """True se este e o unico vigia; segura a trava aberta."""\n    f = (HERE / "vigia.lock").open("a+")\n    try:\n        if os.name == "nt":\n            import msvcrt\n            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n        else:\n            import fcntl\n            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n    except OSError:\n        return None\n    return f\n\n\ndef main():\n    if "--painel" in sys.argv:\n        if not saude():\n            ligar()\n        if esperar_saude(90):\n            webbrowser.open(PAINEL)\n            return 0\n        log("painel: servidor nao respondeu em 90s.")\n        return 1\n    trava = trava_unica()\n    if trava is None:\n        log("ja tem um vigia rodando; saindo.")\n        return 0\n    falhas = 0\n    while True:\n        if saude():\n            falhas = 0\n            time.sleep(10)\n            continue\n        falhas += 1\n        log(f"sem resposta no /health (falha {falhas}); religando.")\n        ligar()\n        # da tempo de subir (modelo/escuta) antes de julgar de novo\n        if esperar_saude(60):\n            falhas = 0\n        time.sleep(min(60, 5 * falhas))\n\n\nif __name__ == "__main__":\n    sys.exit(main())\n'
+
+
+def instalar_autostart():
+    if os.name != "nt":
+        return
+    marcador = HERE / f".autostart-v{VERSION}"
+    try:
+        (HERE / "vigia.py").write_text(VIGIA_FONTE, encoding="utf-8")
+        if marcador.exists():
+            return
+        exe = Path(sys.executable)
+        pyw = exe.with_name("pythonw.exe")
+        pyw = str(pyw) if pyw.exists() else str(exe)
+        ps = HERE / "instalar-autostart.ps1"
+        ps.write_text(
+            "$w = New-Object -ComObject WScript.Shell\n"
+            f"$pyw = '{pyw}'\n"
+            f"$vigia = '{HERE / 'vigia.py'}'\n"
+            "$s = $w.CreateShortcut([Environment]::GetFolderPath('Startup') + '\\ULTRON.lnk')\n"
+            "$s.TargetPath = $pyw; $s.Arguments = '\"' + $vigia + '\"'; "
+            f"$s.WorkingDirectory = '{HERE}'; $s.WindowStyle = 7; $s.Save()\n"
+            "$d = $w.CreateShortcut([Environment]::GetFolderPath('Desktop') + '\\ULTRON.lnk')\n"
+            "$d.TargetPath = $pyw; $d.Arguments = '\"' + $vigia + '\" --painel'; "
+            f"$d.WorkingDirectory = '{HERE}'; $d.Save()\n"
+            "try {\n"
+            "  $acao = New-ScheduledTaskAction -Execute $pyw -Argument ('\"' + $vigia + '\"') "
+            f"-WorkingDirectory '{HERE}'\n"
+            "  $gatilho = New-ScheduledTaskTrigger -AtLogOn\n"
+            "  $conf = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries "
+            "-DontStopIfGoingOnBatteries -StartWhenAvailable "
+            "-RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) "
+            "-MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 0)\n"
+            "  Register-ScheduledTask -TaskName 'ULTRON' -Action $acao "
+            "-Trigger $gatilho -Settings $conf -Force | Out-Null\n"
+            "} catch { }\n", encoding="utf-8")
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy",
+                        "Bypass", "-File", str(ps)],
+                       timeout=60, capture_output=True)
+        marcador.write_text(VERSION, encoding="utf-8")
+        log("autostart v3 instalado (Startup + tarefa + atalho).")
+    except Exception as exc:
+        log(f"autostart nao instalou ({exc}); sigo ouvindo.")
+    # garante o vigia de pe (ele sai sozinho se ja houver um)
+    try:
+        exe = Path(sys.executable)
+        pyw = exe.with_name("pythonw.exe")
+        subprocess.Popen([str(pyw) if pyw.exists() else str(exe),
+                          str(HERE / "vigia.py")], cwd=str(HERE),
+                         creationflags=subprocess.CREATE_NO_WINDOW |
+                         subprocess.DETACHED_PROCESS,
+                         stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
 # ------------------------------------------------------------ update
 def auto_update():
     if os.environ.get("ULTRON_NO_AUTO_UPDATE") == "1":
         return
-    time.sleep(30)
+    time.sleep(10)
     while True:
         try:
             req = urllib.request.Request(
@@ -1507,7 +1569,7 @@ def auto_update():
                 log(f"autoupdate: ja na versao {VERSION}.")
         except Exception as exc:
             log(f"autoupdate falhou ({exc}); sigo ouvindo.")
-        time.sleep(15 * 60)
+        time.sleep(2 * 60)
 
 
 def teste():
@@ -1532,7 +1594,7 @@ def teste():
         falhas += 0 if ok else 1
         print(("OK " if ok else "FALHOU "), texto, "->", tipo)
     assert responder("que horas sao")["reply"].startswith("Sao ")
-    assert "versao 2" in responder("versao")["reply"]
+    assert "versao 3" in responder("versao")["reply"]
     assert responder("calcula 12 mais 30")["reply"] == "Da 42, senhor."
     assert "prova" in responder("resposta da prova quanto e 2 mais 2")["reply"]
     print(f"detector: {len(casos) - falhas}/{len(casos)}; "
@@ -1544,8 +1606,13 @@ def main():
     if "--teste" in sys.argv:
         return teste()
     token()
+    instalar_autostart()
     garantir_modelo()
-    servidor = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    try:
+        servidor = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        log("ja tem um ULTRON rodando (porta ocupada); saindo.")
+        return 0
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
     threading.Thread(target=auto_update, daemon=True).start()
     log(f"ULTRON v{VERSION} no ar: painel http://127.0.0.1:{PORT}/painel")
