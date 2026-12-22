@@ -1,7 +1,1 @@
-{
-  "versionCode": 27,
-  "versionName": "27.0",
-  "apkUrl": "https://muse.ai/files/1400109153196110/30346736281648023/2ovka1t2t65wzld5gffjn15y/jarvis-v27.apk",
-  "sha256": "bfc5eeff78ce6b01324112bf104413d020cdf1d357ea19eea015cf28d2cf4ffc",
-  "notes": "v27 agentes reais em paralelo (pedido composto roda ao mesmo tempo no celular e no servidor), escuta sentinela permanente que religa sozinha e nao para com outro app tocando, frente do painel so com o reator ARC, versao por voz, revisao completa, bloqueio da Vivo e palmas opcionais desligadas. Instale jarvis-v27.apk por cima, mesma chave. Link expira 2026-12-23 20:00 America/Sao_Paulo."
-}
+{"apkUrl":"https://muse.ai/files/1400109153196110/1201440028943071/d0p56g1fylj8p2xs2d3zc830/jarvis-v28.apk","notes":"v28 painel bonito com luz reagindo a voz, respostas mais rapidas, voz neural gerada no servidor do notebook, microfone captando de longe sem cortar e autoevolucao que baixa e instala sozinha. Instale jarvis-v28.apk por cima, mesma chave. Link expira 2026-12-23 21:05 America/Sao_Paulo.","sha256":"5a8b8339cd93d65eee3572437d7cae72f2150beacf3cc304dbe5b67bf0175746","versionCode":28,"versionName":"28.0"}
