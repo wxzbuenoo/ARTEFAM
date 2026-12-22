@@ -87,7 +87,7 @@ HOST = os.environ.get("JARVIS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("JARVIS_PORT", "8765"))
 LOCK = threading.Lock()  # só em volta de load/save/mutação da memória
 
-SERVER_VERSION = "35"
+SERVER_VERSION = "36"
 VERSION = int(SERVER_VERSION)
 STARTED_AT = time.monotonic()
 MAX_WORKERS = 5

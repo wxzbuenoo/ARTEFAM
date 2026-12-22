@@ -23,8 +23,26 @@ if not exist "%SYNC%" (
   pause
   exit /b 1
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SYNC%" -PacoteDir "%~dp0" -Destino "%DEST%" -ForcarReinicio
-if errorlevel 1 (
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SYNC%" -PacoteDir "%~dp0." -Destino "%DEST%" -ForcarReinicio
+set "RC=%ERRORLEVEL%"
+if "%RC%"=="3" (
+  echo.
+  echo ============================================================
+  echo  SERVIDOR LOCAL OK, MAS A TAILNET NAO RESPONDEU.
+  echo  O painel neste PC abre pelo icone JARVIS.
+  echo  Pro celular alcancar: Tailscale LIGADO e logado na
+  echo  mesma conta no PC e no celular. Depois rode este
+  echo  arquivo de novo.
+  echo  Diagnostico salvo em: %DEST%\diagnostico-jarvis.txt
+  echo  Esta janela NAO fecha sozinha. Pode fotografar.
+  echo ============================================================
+  pause
+  exit /b 3
+)
+if not "%RC%"=="0" (
+  echo.
+  echo Diagnostico salvo em: %DEST%\diagnostico-jarvis.txt
+  echo Esta janela NAO fecha sozinha. Pode fotografar pra Gi.
   pause
   exit /b 1
 )
@@ -35,6 +53,8 @@ echo  Agora testa no celular, com o Tailscale ligado:
 echo  https://artefam.tail6ae0d3.ts.net/health
 echo  Se abrir, fala: JARVIS, servidor
 echo  Pra abrir o painel neste PC: 5-ABRIR-PAINEL-JARVIS.bat
+echo  Diagnostico salvo em: %DEST%\diagnostico-jarvis.txt
+echo  Esta janela NAO fecha sozinha.
 echo ============================================================
 echo.
 pause

@@ -15,15 +15,34 @@ param(
   [switch]$ForcarReinicio
 )
 $ErrorActionPreference = 'Continue'
+# v36: o .bat passava -PacoteDir "%~dp0" e o %~dp0 termina em
+# barra; barra+aspa vira aspa escapada e o PowerShell recebia o
+# caminho com uma aspa grudada no fim ("Caracteres invalidos no
+# caminho", versao lida como v0). Limpa qualquer caminho vindo de
+# argumento/arquivo/env: espacos, aspas nas pontas, CR/LF/controle.
+function Limpar-Caminho([string]$Caminho) {
+  if ($null -eq $Caminho) { return $Caminho }
+  $c = $Caminho -replace '[\x00-\x1F\x7F]', ''
+  $c = $c.Trim()
+  $c = $c.Trim('"').Trim()
+  $c = $c.TrimEnd('\', '"').Trim()
+  if ($c -match '^[A-Za-z]:$') { $c = $c + '\' }
+  return $c
+}
+$PacoteDir = Limpar-Caminho $PacoteDir
+$Destino = Limpar-Caminho $Destino
 $Porta = 8765
 $Saude = "http://127.0.0.1:$Porta/health"
 
 function Versao-Arquivo([string]$Caminho, [string]$Padrao) {
-  if (-not (Test-Path -LiteralPath $Caminho)) { return 0 }
+  $Caminho = Limpar-Caminho $Caminho
+  if (-not $Caminho) { return -1 }
+  try { $existe = Test-Path -LiteralPath $Caminho } catch { return -1 }
+  if (-not $existe) { return -1 }
   $m = Select-String -LiteralPath $Caminho -Pattern $Padrao |
     Select-Object -First 1
   if ($m) { return [int]$m.Matches[0].Groups[1].Value }
-  return 0
+  return -1
 }
 function Versao-Servidor([string]$Caminho) {
   Versao-Arquivo $Caminho '^SERVER_VERSION\s*=\s*"(\d+)"'
@@ -286,7 +305,23 @@ if ($mesmaPasta -and -not $ForcarReinicio -and $rodando -ge $alvo) {
 $ouvPacote = Versao-Ouvinte (Join-Path $PacoteDir 'jarvis_ouvinte.py')
 $ouvInstalado = Versao-Ouvinte (Join-Path $Destino 'jarvis_ouvinte.py')
 $alvoOuvinte = [Math]::Max($ouvPacote, $ouvInstalado)
-Write-Host "Pacote: servidor v$verPacote, ouvinte v$ouvPacote. Instalado: servidor v$verInstalada, ouvinte v$ouvInstalado."
+$txtVerPacote = if ($verPacote -lt 0) { 'nao lida' } else { "v$verPacote" }
+$txtOuvPacote = if ($ouvPacote -lt 0) { 'nao lida' } else { "v$ouvPacote" }
+$txtVerInst = if ($verInstalada -lt 0) { 'nao lida' } else { "v$verInstalada" }
+$txtOuvInst = if ($ouvInstalado -lt 0) { 'nao lida' } else { "v$ouvInstalado" }
+Write-Host "Pacote: servidor $txtVerPacote, ouvinte $txtOuvPacote. Instalado: servidor $txtVerInst, ouvinte $txtOuvInst."
+if (-not $mesmaPasta -and ($verPacote -lt 0 -or $ouvPacote -lt 0)) {
+  Write-Host ''
+  Write-Host '============================================================'
+  Write-Host ' NAO CONSEGUI LER A VERSAO deste pacote (arquivo faltando'
+  Write-Host ' ou pasta extraida incompleta). Nao e pacote velho: e'
+  Write-Host ' pacote ilegivel. Extraia o zip de novo, inteiro, e rode'
+  Write-Host ' o arquivo 4 de DENTRO da pasta nova.'
+  Write-Host ' Nada foi parado nem mexido. Pode fotografar esta tela.'
+  Write-Host '============================================================'
+  Salvar-Diagnostico 'versao do pacote nao lida'
+  exit 4
+}
 if (-not $mesmaPasta -and $alvoOuvinte -lt $alvo) {
   Write-Host ''
   Write-Host '============================================================'
@@ -358,7 +393,7 @@ if (-not $mesmaPasta) {
 $py = $null
 $caminhoPy = Join-Path $Destino 'python-caminho.txt'
 if (Test-Path -LiteralPath $caminhoPy) {
-  $candidato = (Get-Content -LiteralPath $caminhoPy -Raw).Trim()
+  $candidato = Limpar-Caminho (Get-Content -LiteralPath $caminhoPy -Raw)
   if ($candidato -and $candidato -notmatch 'Microsoft\\WindowsApps' -and (Test-Path -LiteralPath $candidato)) {
     $py = $candidato
   }
@@ -367,7 +402,7 @@ if (-not $py) {
   foreach ($dir in @($PacoteDir, $Destino)) {
     $detector = Join-Path $dir 'detectar-python.ps1'
     if (-not $py -and (Test-Path -LiteralPath $detector)) {
-      $py = (& powershell -NoProfile -ExecutionPolicy Bypass -File $detector -Instalar | Select-Object -Last 1)
+      $py = Limpar-Caminho (& powershell -NoProfile -ExecutionPolicy Bypass -File $detector -Instalar | Select-Object -Last 1)
       if ($py) { $py = $py.Trim() }
       if ($py -and -not (Test-Path -LiteralPath $py)) { $py = $null }
     }

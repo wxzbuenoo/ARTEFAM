@@ -39,7 +39,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-OUVINTE_VERSION = "35"
+OUVINTE_VERSION = "36"
 HERE = Path(__file__).resolve().parent
 MODELO_DIR = HERE / "modelo-voz"
 MODELO_NOME = "vosk-model-small-pt-0.3"

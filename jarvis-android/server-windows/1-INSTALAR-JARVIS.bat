@@ -85,7 +85,7 @@ powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateS
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'JARVIS Ouvinte.lnk')); $s.TargetPath=(Join-Path $env:DEST 'iniciar-ouvinte-oculto.vbs'); $s.WorkingDirectory=$env:DEST; $s.Save()"
 echo Ele liga sozinho quando voce entra no Windows.
 rem Icone JARVIS na Area de Trabalho e no Menu Iniciar (app no PC).
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC%criar-atalhos-jarvis.ps1" -PacoteDir "%SRC%" -Destino "%DEST%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC%criar-atalhos-jarvis.ps1" -PacoteDir "%SRC%." -Destino "%DEST%"
 
 echo.
 echo === 5/6 Tailscale (acesso seguro do celular) ===

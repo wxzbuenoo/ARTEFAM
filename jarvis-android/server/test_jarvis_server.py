@@ -201,10 +201,10 @@ class JarvisTest(unittest.TestCase):
             with urllib.request.urlopen(base + "/health",
                                         timeout=5) as resp:
                 health = json.loads(resp.read().decode())
-            self.assertEqual(health["version"], 35)
+            self.assertEqual(health["version"], 36)
             self.assertEqual(health["voz_perfil"], "filme")
             self.assertIn("voz do filme", health["voz"])
-            self.assertEqual(health["server_version"], "35")
+            self.assertEqual(health["server_version"], "36")
             self.assertIn("auto_update", health)
             self.assertIn("agents_running", health)
             self.assertEqual(health["local_brain"], "desligado")
@@ -442,29 +442,29 @@ class JarvisTest(unittest.TestCase):
             encoding="utf-8")
 
         def candidate(version, extra=""):
-            return real.replace('SERVER_VERSION = "35"',
+            return real.replace('SERVER_VERSION = "36"',
                                 f'SERVER_VERSION = "{version}"') + extra
 
         # igual e menor: não troca
-        for version in ("35", "29"):
+        for version in ("36", "29"):
             new_v, refusal = srv.validate_candidate(candidate(version))
             self.assertIsNone(new_v)
             self.assertIn("já está", refusal)
         # quebrado: não compila
         new_v, refusal = srv.validate_candidate(
-            candidate("36", "\ndef quebrado(:\n"))
+            candidate("37", "\ndef quebrado(:\n"))
         self.assertIsNone(new_v)
         self.assertIn("não compila", refusal)
         # sem SERVER_VERSION / tamanho implausível
         self.assertIsNone(srv.validate_candidate("x" * 20000)[0])
-        self.assertIsNone(srv.validate_candidate(candidate("36")[:500])[0])
+        self.assertIsNone(srv.validate_candidate(candidate("37")[:500])[0])
         # válido
-        self.assertEqual(srv.validate_candidate(candidate("36")),
-                         (36, None))
+        self.assertEqual(srv.validate_candidate(candidate("37")),
+                         (37, None))
 
         tmp = Path(self.tmp.name)
         server_file = tmp / "jarvis_server.py"
-        server_file.write_text(candidate("35"), encoding="utf-8")
+        server_file.write_text(candidate("36"), encoding="utf-8")
         token_file = tmp / "token.txt"
         token_file.write_text("segredo-dele", encoding="utf-8")
         memory_file = tmp / "jarvis_memory.json"
@@ -493,39 +493,39 @@ class JarvisTest(unittest.TestCase):
 
             # versão igual vinda do "GitHub": arquivo intacto
             result = srv.check_and_update(
-                fetch_fn=lambda: candidate("35"),
+                fetch_fn=lambda: candidate("36"),
                 preflight_fn=lambda s, v: (True, ""),
                 restart_fn=restarts.append)
             self.assertFalse(result["updated"])
-            self.assertIn('SERVER_VERSION = "35"',
+            self.assertIn('SERVER_VERSION = "36"',
                           server_file.read_text(encoding="utf-8"))
             self.assertEqual(restarts, [])
 
             # pré-voo reprova: arquivo intacto
             result = srv.check_and_update(
-                fetch_fn=lambda: candidate("36"),
+                fetch_fn=lambda: candidate("37"),
                 preflight_fn=lambda s, v: (False, "caiu ao subir"),
                 restart_fn=restarts.append)
             self.assertFalse(result["updated"])
-            self.assertIn('SERVER_VERSION = "35"',
+            self.assertIn('SERVER_VERSION = "36"',
                           server_file.read_text(encoding="utf-8"))
 
             # válido: troca, backup da antiga, estado, token/memória sãos
             result = srv.check_and_update(
-                fetch_fn=lambda: candidate("36"),
+                fetch_fn=lambda: candidate("37"),
                 preflight_fn=lambda s, v: (True, ""),
                 restart_fn=restarts.append)
             self.assertTrue(result["updated"])
-            self.assertEqual(restarts, [36])
-            self.assertIn('SERVER_VERSION = "36"',
+            self.assertEqual(restarts, [37])
+            self.assertIn('SERVER_VERSION = "37"',
                           server_file.read_text(encoding="utf-8"))
-            self.assertIn('SERVER_VERSION = "35"',
+            self.assertIn('SERVER_VERSION = "36"',
                           (tmp / "jarvis_server.py.bak").read_text(
                               encoding="utf-8"))
             state = json.loads((tmp / "jarvis_update_state.json")
                                .read_text(encoding="utf-8"))
-            self.assertEqual(state["last_update"]["from"], "35")
-            self.assertEqual(state["last_update"]["to"], "36")
+            self.assertEqual(state["last_update"]["from"], "36")
+            self.assertEqual(state["last_update"]["to"], "37")
             self.assertEqual(token_file.read_text(encoding="utf-8"),
                              "segredo-dele")
             self.assertEqual(memory_file.read_text(encoding="utf-8"),
@@ -577,8 +577,8 @@ class JarvisTest(unittest.TestCase):
                 headers={"Authorization": "Bearer " + srv.TOKEN})
             with urllib.request.urlopen(req, timeout=5) as resp:
                 status = json.loads(resp.read().decode())
-            self.assertEqual(status["server_version"], "35")
-            self.assertEqual(status["version"], 35)
+            self.assertEqual(status["server_version"], "36")
+            self.assertEqual(status["version"], 36)
             self.assertIn("enabled", status["auto_update"])
             self.assertIn("last_update", status["auto_update"])
         finally:
@@ -694,16 +694,16 @@ class TestCurarOuvinte(unittest.TestCase):
             (here / "jarvis_ouvinte.py").write_text(
                 'OUVINTE_VERSION = "30"\n' + "# velho\n" * 600,
                 encoding="utf-8")
-            novo = ('OUVINTE_VERSION = "35"\n'
+            novo = ('OUVINTE_VERSION = "36"\n'
                     "def detectar(t):\n    return t\n" + "# x\n" * 1500)
             religou = []
             with mock.patch.object(srv, "HERE", here):
                 r = srv.curar_ouvinte(fetch_fn=lambda: novo,
                                       reiniciar_fn=lambda: religou.append(1))
                 self.assertTrue(r["curado"])
-                self.assertEqual((r["from"], r["to"]), (30, 35))
+                self.assertEqual((r["from"], r["to"]), (30, 36))
                 self.assertEqual(religou, [1])
-                self.assertIn('OUVINTE_VERSION = "35"',
+                self.assertIn('OUVINTE_VERSION = "36"',
                               (here / "jarvis_ouvinte.py").read_text())
                 # ja curado: nao baixa de novo
                 r2 = srv.curar_ouvinte(

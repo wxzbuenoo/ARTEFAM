@@ -9,6 +9,22 @@ param(
   [string]$Destino = (Join-Path $env:USERPROFILE 'JARVIS-Servidor')
 )
 $ErrorActionPreference = 'Continue'
+# v36: o .bat passava -PacoteDir "%~dp0" e o %~dp0 termina em
+# barra; barra+aspa vira aspa escapada e o PowerShell recebia o
+# caminho com uma aspa grudada no fim ("Caracteres invalidos no
+# caminho", versao lida como v0). Limpa qualquer caminho vindo de
+# argumento/arquivo/env: espacos, aspas nas pontas, CR/LF/controle.
+function Limpar-Caminho([string]$Caminho) {
+  if ($null -eq $Caminho) { return $Caminho }
+  $c = $Caminho -replace '[\x00-\x1F\x7F]', ''
+  $c = $c.Trim()
+  $c = $c.Trim('"').Trim()
+  $c = $c.TrimEnd('\', '"').Trim()
+  if ($c -match '^[A-Za-z]:$') { $c = $c + '\' }
+  return $c
+}
+$PacoteDir = Limpar-Caminho $PacoteDir
+$Destino = Limpar-Caminho $Destino
 
 if (-not (Test-Path -LiteralPath $Destino)) {
   New-Item -ItemType Directory -Path $Destino -Force | Out-Null

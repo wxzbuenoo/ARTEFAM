@@ -22,8 +22,10 @@ if not exist "%SYNC%" (
   pause
   exit /b 1
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SYNC%" -PacoteDir "%~dp0" -Destino "%DEST%"
-if errorlevel 1 (
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SYNC%" -PacoteDir "%~dp0." -Destino "%DEST%"
+set "RC=%ERRORLEVEL%"
+if "%RC%"=="3" echo Servidor local OK, tailnet nao: abrindo o painel neste PC mesmo assim.
+if not "%RC%"=="0" if not "%RC%"=="3" (
   echo.
   echo O painel NAO foi aberto porque o servidor nao ficou pronto.
   echo Segue o diagnostico acima. Pode mandar foto pra Gi:
@@ -50,4 +52,7 @@ echo Nao achei o Chrome. Abrindo no navegador padrao...
 echo Pra falar com ele, instale o Chrome: ele e quem ouve a voz.
 start "" %URL%
 :fim
+echo.
+echo Painel aberto. Esta janela NAO fecha sozinha: aperte uma tecla pra fechar.
+pause
 endlocal

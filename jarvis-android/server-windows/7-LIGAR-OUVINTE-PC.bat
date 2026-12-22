@@ -14,7 +14,7 @@ set "DEST=%USERPROFILE%\JARVIS-Servidor"
 
 echo.
 echo === 1/4 Atualizando o servidor e copiando o ouvinte ===
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC%sincronizar-servidor.ps1" -PacoteDir "%SRC%" -Destino "%DEST%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC%sincronizar-servidor.ps1" -PacoteDir "%SRC%." -Destino "%DEST%"
 if errorlevel 1 (
   echo.
   echo O servidor nao ficou pronto. Veja o diagnostico acima e
@@ -52,7 +52,7 @@ echo.
 echo === 4/4 Ligando agora e no inicio do Windows ===
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'JARVIS Ouvinte.lnk')); $s.TargetPath=(Join-Path $env:DEST 'iniciar-ouvinte-oculto.vbs'); $s.WorkingDirectory=$env:DEST; $s.Save()"
 rem Icone JARVIS na Area de Trabalho e no Menu Iniciar (app no PC).
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC%criar-atalhos-jarvis.ps1" -PacoteDir "%SRC%" -Destino "%DEST%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC%criar-atalhos-jarvis.ps1" -PacoteDir "%SRC%." -Destino "%DEST%"
 start "" wscript.exe "%DEST%\iniciar-ouvinte-oculto.vbs"
 timeout /t 6 /nobreak >nul
 powershell -NoProfile -Command "try { $s=Get-Content (Join-Path $env:DEST 'ouvinte-status.json') -Raw | ConvertFrom-Json; if ($s.ouvindo) { Write-Host 'OUVINTE LIGADO: ele ja esta ouvindo em segundo plano.' } else { Write-Host ('Ouvinte ainda nao ligou: ' + $s.erro) } } catch { Write-Host 'Ouvinte ligando... espere 1 minuto e fale: JARVIS, que horas sao' }"
