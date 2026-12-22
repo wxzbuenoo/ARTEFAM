@@ -1311,3 +1311,30 @@ não só no celular.
 - **Uso modesto** (Lucas: "só um pouco, o necessário"): ouvinte
   ~130 MB RAM / ~52 MB disco; cache de voz do servidor até 400
   frases (~6 MB); nada que trave o notebook da marcenaria.
+
+## v33 — sincronização (trocar de celular sem perder nada) + fone como microfone
+
+- **Sincronização de ajustes**: perfil de voz, apelidos de contato
+  ("minha mãe é ..."), calibração do microfone, preferências,
+  comandos aprendidos (atalhos/estilo/hábitos), fatos, anotações,
+  tarefas, registro de dinheiro e Artefam sobem pro servidor do
+  notebook (`jarvis_sync.json`, endpoints autenticados `/sync`) e
+  descem ao conectar num celular novo com endereço+chave — celular
+  novo baixa, nunca empurra os padrões por cima. Memória/notas/
+  tarefas do cérebro já moravam no servidor. Senha, código e token
+  NUNCA sincronizam (app não manda, servidor recusa). Permissões do
+  Android são do aparelho novo, pedidas uma vez lá.
+- **Backup**: foto completa (memória + ajustes) em
+  `jarvis_backup.json`; automática antes de qualquer troca e por
+  voz ("JARVIS, fazer backup"). "JARVIS, restaurar backup" pede
+  confirmação falada e volta memória+ajustes pra última foto
+  (restaurar também guarda a foto atual antes).
+- **Fone como microfone** (Bluetooth/fio/USB): conectado, o fone
+  vira o mic principal — Bluetooth abre a rota de chamada (SCO)
+  pra acordar e conversar pelo fone, voz dele sai no fone com eco
+  cancelado pelo sistema; desconectou, volta pro mic do celular
+  sozinho. "JARVIS, qual microfone você tá usando" responde;
+  "usar microfone do celular" devolve o fone pra música (com o
+  SCO aberto, música cai pra qualidade de ligação — preço honesto
+  de ouvir pelo fone), "usar microfone do fone" religa. Revisão
+  completa diz qual mic tá em uso.

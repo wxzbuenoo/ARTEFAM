@@ -390,6 +390,13 @@ object Prefs {
         prefs(ctx).edit()
             .putFloat("wake_threshold", value.coerceIn(0.3f, 0.8f)).apply()
 
+    /** v33: fone conectado vira o microfone (Bluetooth/fio/USB).
+     *  Ligado por padrão; "usar microfone do celular" desliga. */
+    fun headsetMic(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("headset_mic", true)
+    fun setHeadsetMic(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("headset_mic", value).apply()
+
     // v32: calibração do microfone (pico RMS da voz normal dele).
     fun micCalibratedPeak(ctx: Context): Float =
         prefs(ctx).getFloat("mic_calibrated_peak", -90f)

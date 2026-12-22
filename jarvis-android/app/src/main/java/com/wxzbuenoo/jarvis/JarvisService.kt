@@ -311,6 +311,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     private var pendingReply: Pair<Messages.Msg, String>? = null
     // v31: ligação esperando autorização falada dele na hora.
     private var pendingCall: Pair<String, String>? = null
+    // v33: restaurar backup esperando confirmação falada dele.
+    private var pendingRestore = false
     private var screenOffSince = 0L
     @Volatile private var lightListening = false
     // v31: autoevolução de verdade — confere atualização a cada
@@ -320,6 +322,11 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         override fun run() {
             if (!running) return
             maybeAutoCheckUpdate()
+            // v33: ajustes sincronizados com o servidor (trocar de
+            // celular sem perder nada), no mesmo ritmo calmo.
+            Thread { try { Sync.syncNow(this@JarvisService) }
+                catch (_: Exception) { } }
+                .apply { isDaemon = true; start() }
             if (running) main.postDelayed(this, UPDATE_CHECK_MS)
         }
     }
@@ -502,10 +509,23 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             startListening()
             updateListenStatus()
         }
+        // v33: fone conectado vira o microfone (Bluetooth/fio/USB);
+        // entrou/saiu fone, a rota troca e a escuta reinicia na hora.
+        HeadsetMic.register(this, main) {
+            if (running && !speaking && !thinking) restartListening(300)
+        }
+        HeadsetMic.refreshRoute(this)
         checkOnDevicePortuguese()
         // v30: sincroniza o perfil de voz com o servidor (troca
         // feita no PC vale no celular também).
         Thread {
+            // v33: celular novo conectado baixa voz/apelidos/
+            // calibração/aprendizados; o de sempre só sobe o que mudou.
+            try {
+                Sync.syncNow(this)?.let { fala ->
+                    main.post { if (running && !speaking) speak(fala, long = true) }
+                }
+            } catch (_: Exception) { }
             AgentServer.serverVoiceProfile(this)?.let { pid ->
                 val id = CloudVoice.resolveId("cloud:$pid")
                 if (Prefs.selectedVoice(this) != id) {
@@ -589,6 +609,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // desligou), agenda a volta sozinho em 1 minuto.
         if (!Prefs.userOff(this)) scheduleReviveAlarm(60_000L)
         running = false
+        HeadsetMic.unregister(this)
+        HeadsetMic.releaseRoute(this)
         if (wakeReceiverOn) {
             try { unregisterReceiver(wakeReceiver) } catch (_: Exception) {}
             wakeReceiverOn = false
@@ -1348,6 +1370,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
                 if (awakeNow) 2000L else 8000L)
         }
+        // v33: garante a rota do fone antes de cada sessão (o SCO
+        // pode ter caído; fone com fio o sistema já entrega).
+        HeadsetMic.refreshRoute(this)
         beepGuard()
         try {
             recognizer?.startListening(intent)
@@ -2298,6 +2323,30 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 }
             }
         }
+        // v33: restaurar backup só com o sim dele na hora.
+        if (pendingRestore) {
+            when (command) {
+                "restaura", "restaurar", "sim", "pode", "confirmo",
+                "pode restaurar", "restaura sim" -> {
+                    pendingRestore = false
+                    speak("Restaurando o backup, senhor.")
+                    Thread {
+                        val fala = try { Sync.restoreNow(this) }
+                            catch (_: Exception) {
+                                "Não consegui restaurar agora, senhor."
+                            }
+                        main.post { speak(fala, long = true) }
+                    }.apply { isDaemon = true; start() }
+                    return
+                }
+                "cancela", "cancelar", "nao", "nao restaura",
+                "deixa pra la" -> {
+                    pendingRestore = false
+                    speak("Restauração cancelada, senhor. Nada mudou.")
+                    return
+                }
+            }
+        }
         // v31: autorização da ligação ("liga pra minha mãe" ->
         // ele confirma quem é -> Lucas autoriza -> liga).
         if (pendingCall != null) {
@@ -2337,6 +2386,90 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     return
                 }
             }
+        }
+        // v33: fone como microfone — diagnóstico e troca por voz.
+        if (command.contains("qual microfone") ||
+            command.contains("que microfone") ||
+            command.contains("microfone voce ta usando") ||
+            command.contains("microfone voce esta usando")
+        ) {
+            HeadsetMic.refreshRoute(this)
+            speak(HeadsetMic.statusSpeech(this), long = true)
+            return
+        }
+        if (command.contains("microfone do fone") ||
+            command.contains("usar o fone") ||
+            command.contains("usa o fone")
+        ) {
+            Prefs.setHeadsetMic(this, true)
+            HeadsetMic.refreshRoute(this)
+            restartListening(300)
+            speak(HeadsetMic.statusSpeech(this), long = true)
+            return
+        }
+        if (command.contains("microfone do celular")) {
+            Prefs.setHeadsetMic(this, false)
+            HeadsetMic.releaseRoute(this)
+            restartListening(300)
+            speak(
+                "Voltei pro microfone do celular, senhor. " +
+                    "O fone fica só pra música.",
+                long = true
+            )
+            return
+        }
+        // v33: sincronização e backup por voz.
+        if (command.contains("restaurar backup") ||
+            command.contains("restaura o backup") ||
+            command.contains("voltar o backup")
+        ) {
+            if (!AgentServer.configured(this)) {
+                speak(
+                    "Sem servidor configurado não há backup, senhor. " +
+                        "Conecte no servidor do notebook primeiro.",
+                    long = true
+                )
+            } else {
+                pendingRestore = true
+                speak(
+                    "Isso volta memória e ajustes pra última foto " +
+                        "guardada no servidor, senhor. Diga restaura " +
+                        "pra confirmar, ou cancela.",
+                    long = true
+                )
+            }
+            return
+        }
+        if (command.contains("fazer backup") ||
+            command.contains("faz backup") ||
+            command.contains("faz um backup") ||
+            command == "backup"
+        ) {
+            speak("Fazendo backup no servidor, senhor.")
+            Thread {
+                val fala = try { Sync.backupNow(this) }
+                    catch (_: Exception) {
+                        "Não consegui fazer o backup agora, senhor."
+                    }
+                main.post { speak(fala, long = true) }
+            }.apply { isDaemon = true; start() }
+            return
+        }
+        if (command.contains("sincronizar") ||
+            command.contains("sincroniza") ||
+            command.contains("salvar ajustes") ||
+            command.contains("salva meus ajustes")
+        ) {
+            Thread {
+                val fala = try {
+                    Sync.syncNow(this)
+                        ?: "Ajustes sincronizados com o servidor, senhor."
+                } catch (_: Exception) {
+                    "Não alcancei o servidor pra sincronizar, senhor."
+                }
+                main.post { speak(fala, long = true) }
+            }.apply { isDaemon = true; start() }
+            return
         }
         // Apelido configurado por voz: "minha mãe é Maria".
         val aliasMatch = Regex(
@@ -3471,9 +3604,10 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 AgentServer.health(this) -> "servidor do notebook online, painel e voz no PC pelo arquivo 5"
                 else -> "servidor não respondeu, cérebro na nuvem assumiu"
             }
+            HeadsetMic.refreshRoute(this)
             val micPart = when {
                 !hasMicPermission() -> "microfone sem permissão"
-                running -> "plantão ouvindo (${JarvisState.listenStatus.lowercase(Locale("pt", "BR"))})"
+                running -> "plantão ouvindo pelo ${JarvisState.micDevice} (${JarvisState.listenStatus.lowercase(Locale("pt", "BR"))})"
                 else -> "plantão desligado"
             }
             val runningAgents = JarvisState.runningWorkAgents().size

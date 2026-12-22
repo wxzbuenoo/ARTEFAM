@@ -32,6 +32,8 @@ object JarvisState {
     @Volatile var partialHeard: String = ""
     /** Motor de reconhecimento em uso: "no aparelho" ou "Google". */
     @Volatile var micEngine: String = "—"
+    /** v33: qual microfone tá em uso (celular ou fone). */
+    @Volatile var micDevice: String = "microfone do celular"
 
     // ---------- Recuperação automática da escuta (v13) ----------
     /** Estado simples em pt-BR para o painel: Ouvindo / Pausado porque

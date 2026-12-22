@@ -1834,6 +1834,12 @@ class MainActivity : Activity() {
                     tokenField.text.toString())
                 Toast.makeText(this, "Servidor salvo, senhor.",
                     Toast.LENGTH_SHORT).show()
+                // v33: conectou (celular novo?) = sincroniza na
+                // hora: baixa voz/apelidos/calibração/aprendizados.
+                Thread {
+                    try { Sync.syncNow(this@MainActivity) }
+                    catch (_: Exception) { }
+                }.apply { isDaemon = true; start() }
             }
             .setNegativeButton("Cancelar", null)
             .show()

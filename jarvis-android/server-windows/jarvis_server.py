@@ -74,6 +74,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MEMORY_FILE = HERE / "jarvis_memory.json"
+# v33: sincronização dos ajustes do celular + backup. Arquivos
+# próprios ao lado da memória: atualização troca só o código,
+# então sync/backup sobrevivem a qualquer versão nova.
+SYNC_FILE = HERE / "jarvis_sync.json"
+BACKUP_FILE = HERE / "jarvis_backup.json"
 TOKEN = os.environ.get("JARVIS_TOKEN", "")
 # Windows/Tailscale: os .bat põem JARVIS_HOST=127.0.0.1 e o Tailscale
 # Serve (HTTPS, só na rede privada dele) entrega ao celular. Sem a
@@ -82,7 +87,7 @@ HOST = os.environ.get("JARVIS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("JARVIS_PORT", "8765"))
 LOCK = threading.Lock()  # só em volta de load/save/mutação da memória
 
-SERVER_VERSION = "32"
+SERVER_VERSION = "33"
 VERSION = int(SERVER_VERSION)
 STARTED_AT = time.monotonic()
 MAX_WORKERS = 5
@@ -131,6 +136,7 @@ SKILLS = [
     "ligação por voz com autorização na hora",
     "consumo real medido na hora (RAM, disco, CPU, bateria)",
     "Spotify curtidos por voz (tocar, pausar, próxima, anterior)",
+    "sincronização de ajustes e backup (trocar de celular sem perder nada)",
 ]
 
 
@@ -158,6 +164,138 @@ def memory_snapshot():
     """Cópia da memória; o cérebro trabalha nela fora do lock."""
     with LOCK:
         return json.loads(json.dumps(load_memory()))
+
+
+# ------------------------------------------------- v33 sync e backup
+# Trocar de celular sem perder nada: os ajustes do app (perfil de
+# voz, apelidos de contato, calibração do microfone, preferências,
+# comandos aprendidos, fatos/notas/tarefas locais, Artefam) sobem
+# pro servidor e descem ao conectar num celular novo com
+# endereço+chave. Memória/notas/tarefas do cérebro já moram aqui
+# (jarvis_memory.json). Senha/código/token NUNCA sincroniza: o
+# servidor recusa qualquer chave que pareça segredo.
+SYNC_MAX_BYTES = 512_000
+_SYNC_SECRET_WORDS = ("token", "senha", "password", "secret",
+                      "codigo", "otp", "credential", "auth_key")
+
+
+def _sync_clean(obj, depth=0):
+    """Remove chaves de segredo em qualquer nível; limita profundidade."""
+    if depth > 6:
+        return None
+    if isinstance(obj, dict):
+        out = {}
+        for key, value in obj.items():
+            k = str(key)
+            if any(w in norm(k) for w in _SYNC_SECRET_WORDS):
+                continue
+            cleaned = _sync_clean(value, depth + 1)
+            if cleaned is not None:
+                out[k[:120]] = cleaned
+        return out
+    if isinstance(obj, list):
+        return [c for c in (_sync_clean(v, depth + 1) for v in obj[:500])
+                if c is not None]
+    if isinstance(obj, (str, int, float, bool)) or obj is None:
+        return obj[:20000] if isinstance(obj, str) else obj
+    return None
+
+
+def load_sync():
+    try:
+        data = json.loads(SYNC_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("settings"), dict):
+            return data
+    except Exception:
+        pass
+    return {"updated_at": 0, "device": "", "settings": {}}
+
+
+def save_sync(data):
+    SYNC_FILE.write_text(json.dumps(data, ensure_ascii=False),
+                         encoding="utf-8")
+
+
+def load_backup():
+    try:
+        data = json.loads(BACKUP_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return {}
+
+
+def make_backup(reason="manual"):
+    with LOCK:
+        return _make_backup_locked(reason)
+
+
+def _make_backup_locked(reason="manual", target=None):
+    """Foto completa: memória do cérebro + ajustes sincronizados.
+    Backup manual vai pra jarvis_backup.json (e o anterior é
+    guardado ao lado); foto automática de segurança vai direto pra
+    jarvis_backup_anterior.json, sem atropelar o manual dele.
+    Chamar já dentro do LOCK."""
+    target = target or BACKUP_FILE
+    if True:
+        if target == BACKUP_FILE and BACKUP_FILE.exists():
+            try:
+                shutil.copyfile(
+                    BACKUP_FILE, HERE / "jarvis_backup_anterior.json")
+            except OSError:
+                pass
+        backup = {"created_at": int(time.time() * 1000),
+                  "reason": reason,
+                  "memory": load_memory(),
+                  "sync": load_sync()}
+        target.write_text(json.dumps(backup, ensure_ascii=False),
+                          encoding="utf-8")
+        return backup
+
+
+def sync_push(settings, updated_at, device=""):
+    """Aceita ajustes só se mais novos que os guardados (o celular
+    que mexeu por último manda). Antes de trocar, foto de segurança
+    automática — restaurar volta pra ela."""
+    clean = _sync_clean(settings)
+    if not isinstance(clean, dict) or not clean:
+        return None, "ajustes vazios ou inválidos"
+    if len(json.dumps(clean, ensure_ascii=False).encode()) > SYNC_MAX_BYTES:
+        return None, "ajustes grandes demais"
+    with LOCK:
+        current = load_sync()
+        if updated_at and updated_at < int(current.get("updated_at", 0)):
+            return current, "servidor já tem ajuste mais novo"
+        if current.get("settings"):
+            _make_backup_locked(reason="antes de sincronizar",
+                                target=HERE / "jarvis_backup_anterior.json")
+        data = {"updated_at": int(updated_at or time.time() * 1000),
+                "device": str(device)[:80], "settings": clean}
+        save_sync(data)
+        return data, None
+
+
+def restore_backup():
+    """Volta memória + ajustes pra última foto. A foto atual vira
+    backup antes, então restaurar também tem volta."""
+    backup = load_backup()
+    if not backup:
+        return None, "nenhum backup ainda, senhor"
+    with LOCK:
+        _make_backup_locked(reason="antes de restaurar",
+                            target=HERE / "jarvis_backup_anterior.json")
+        memory = backup.get("memory")
+        if isinstance(memory, dict):
+            save_memory(memory)
+        sync = backup.get("sync")
+        if isinstance(sync, dict) and isinstance(sync.get("settings"), dict):
+            # updated_at novo: o celular aplica por cima do que tem.
+            sync = dict(sync)
+            sync["updated_at"] = int(time.time() * 1000)
+            save_sync(sync)
+        return {"created_at": backup.get("created_at", 0),
+                "sync": load_sync()}, None
 
 
 def norm(text):
@@ -3041,12 +3179,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             with LOCK:
                 return self._send(200, load_memory())
+        if path == "/sync":
+            if not self._authorized():
+                return self._send(401, {"error": "unauthorized"})
+            backup = load_backup()
+            return self._send(200, {
+                "ok": True, "version": VERSION, "sync": load_sync(),
+                "backup": {"exists": bool(backup),
+                           "created_at": backup.get("created_at", 0)}})
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
         path = self.path.split("?")[0]
         if path not in ("/ask", "/ask-stream", "/cancel-agents", "/voz",
-                        "/voz-perfil"):
+                        "/voz-perfil", "/sync", "/backup", "/restore"):
             return self._send(404, {"error": "not found"})
         if not self._authorized():
             return self._send(401, {"error": "unauthorized"})
@@ -3055,6 +3201,23 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode() or "{}")
         except Exception:
             return self._send(400, {"error": "bad json"})
+        if path == "/sync":
+            data, err = sync_push(payload.get("settings"),
+                                  int(payload.get("updated_at") or 0),
+                                  payload.get("device", ""))
+            if data is None:
+                return self._send(400, {"error": err})
+            return self._send(200, {"ok": True, "sync": data,
+                                    "note": err or "sincronizado"})
+        if path == "/backup":
+            backup = make_backup(reason="pedido por voz")
+            return self._send(200, {"ok": True,
+                                    "created_at": backup["created_at"]})
+        if path == "/restore":
+            result, err = restore_backup()
+            if result is None:
+                return self._send(404, {"error": err})
+            return self._send(200, {"ok": True, **result})
         if path == "/voz-perfil":
             pid = str(payload.get("perfil") or "").strip()
             if not set_voice_profile(pid):
