@@ -50,6 +50,13 @@ object JarvisState {
      *  começando a falar), pra revisão completa mostrar a melhora. */
     @Volatile var lastReplyMs: Long = 0L
     @Volatile var lastCommandAt: Long = 0L
+    /** v29: tempo até a PRIMEIRA palavra falada (streaming) e o
+     *  motivo da última fala, pra revisão completa diagnosticar
+     *  "falou sem eu chamar": chamado pelo nome, timer/lembrete,
+     *  notificação, resumo da manhã, proativo, evolução. */
+    @Volatile var lastFirstWordMs: Long = 0L
+    @Volatile var lastSpeechReason: String = "ainda não falou nesta sessão"
+    @Volatile var lastSpeechAt: Long = 0L
     /** v28: última captação de verdade (texto ouvido) e quando. */
     @Volatile var lastCaptureAt: Long = 0L
 

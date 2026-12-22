@@ -214,7 +214,20 @@ object Prefs {
             .apply()
     }
 
-    fun proactive(ctx: Context): Boolean = prefs(ctx).getBoolean("proactive", true)
+    // v29 SENTINELA ESTRITO: proativo DESLIGADO por padrão — ele só
+    // fala chamado pelo nome ou em aviso autorizado (timer/lembrete
+    // pedido, notificação instantânea ligada). Migração única: quem
+    // tinha o padrão antigo ligado sem ter escolhido é desligado uma
+    // vez; "liga o proativo" religa quando o Lucas quiser.
+    fun proactive(ctx: Context): Boolean {
+        val p = prefs(ctx)
+        if (!p.getBoolean("proactive_v29_migrated", false)) {
+            p.edit().putBoolean("proactive_v29_migrated", true)
+                .putBoolean("proactive", false).apply()
+            return false
+        }
+        return p.getBoolean("proactive", false)
+    }
     fun setProactive(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("proactive", value).apply()
 

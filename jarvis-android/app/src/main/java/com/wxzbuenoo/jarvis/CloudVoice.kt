@@ -123,7 +123,7 @@ object CloudVoice {
     private fun cacheFile(ctx: Context, source: String, voiceId: String, text: String): File {
         val dir = File(ctx.cacheDir, "cloudvoice").apply { mkdirs() }
         val hash = MessageDigest.getInstance("SHA-256")
-            .digest("v26jarvis|$source|$voiceId|${normalize(text)}".toByteArray(Charsets.UTF_8))
+            .digest("v29jarvis|$source|$voiceId|${normalize(text)}".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return File(dir, "$hash.mp3")
     }
@@ -164,10 +164,22 @@ object CloudVoice {
     fun fetch(ctx: Context, voiceId: String, text: String): File? =
         fetchInternal(ctx, voiceId, text, countFailure = true)?.file
 
+    /** v29: texto limpo pra voz — sem markdown/emoji, símbolos
+     *  viram fala ("R$ 50" -> "50 reais", "%" -> "por cento"). */
+    fun cleanForSpeech(text: String): String {
+        var t = text
+            .replace(Regex("[*_#`>]"), " ")
+            .replace(Regex("[\u2600-\u27BF\uFE0F]"), " ")
+            .replace(Regex("R\\$\\s*([0-9][0-9.,]*)"), "$1 reais")
+            .replace("%", " por cento")
+            .replace(Regex("\\s+"), " ").trim()
+        return t
+    }
+
     private fun fetchInternal(
         ctx: Context, voiceId: String, text: String, countFailure: Boolean
     ): Fetched? {
-        val clean = text.trim()
+        val clean = cleanForSpeech(text)
         if (clean.isEmpty()) return null
         val option = CLOUD_VOICES.firstOrNull { it.id == voiceId }
             ?: CLOUD_VOICES.first()
@@ -546,7 +558,10 @@ object CloudVoice {
                 "X-Timestamp:$stamp\r\nPath:ssml\r\n\r\n" +
                 "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' " +
                 "xml:lang='pt-BR'><voice name='$voice'>" +
-                "<prosody pitch='-4Hz' rate='-10%' volume='+0%'>$escaped</prosody>" +
+                // v29 VOZ MENOS ROBÓTICA: -4Hz/-10% processava demais
+                // o Antônio (arrastado e sintético). -2Hz/-3% mantém
+                // o tom calmo do filme com a prosódia natural da voz.
+                "<prosody pitch='-2Hz' rate='-3%' volume='+0%'>$escaped</prosody>" +
                 "</voice></speak>"
             sendFrame(out, 1, ssml.toByteArray(Charsets.UTF_8))
 

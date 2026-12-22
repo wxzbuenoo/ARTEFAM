@@ -43,6 +43,8 @@ copy /y "%SRC%iniciar-jarvis.bat" "%DEST%\iniciar-jarvis.bat" >nul
 copy /y "%SRC%iniciar-oculto.vbs" "%DEST%\iniciar-oculto.vbs" >nul
 copy /y "%SRC%detectar-python.ps1" "%DEST%\detectar-python.ps1" >nul
 copy /y "%SRC%4-TESTAR-E-LIGAR-JARVIS.bat" "%DEST%\4-TESTAR-E-LIGAR-JARVIS.bat" >nul
+copy /y "%SRC%5-ABRIR-PAINEL-JARVIS.bat" "%DEST%\5-ABRIR-PAINEL-JARVIS.bat" >nul
+copy /y "%SRC%6-PAINEL-AO-LIGAR-O-PC.bat" "%DEST%\6-PAINEL-AO-LIGAR-O-PC.bat" >nul
 rem Guarda o caminho absoluto do Python real: o inicio automatico
 rem usa ele direto, sem depender de PATH nem do atalho da Store.
 powershell -NoProfile -Command "Set-Content -LiteralPath (Join-Path $env:DEST 'python-caminho.txt') -Value $env:PYEXE -Encoding ascii"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Testes locais do servidor JARVIS v28 (sem rede, memória temporária).
+"""Testes locais do servidor JARVIS v29 (sem rede, memória temporária).
 
 Rodar: python3 -m unittest test_jarvis_server -v   (nesta pasta)
 """
@@ -201,9 +201,9 @@ class JarvisTest(unittest.TestCase):
             with urllib.request.urlopen(base + "/health",
                                         timeout=5) as resp:
                 health = json.loads(resp.read().decode())
-            self.assertEqual(health["version"], 28)
+            self.assertEqual(health["version"], 29)
             self.assertEqual(health["voz"], "pt-BR-AntonioNeural")
-            self.assertEqual(health["server_version"], "28")
+            self.assertEqual(health["server_version"], "29")
             self.assertIn("auto_update", health)
             self.assertIn("agents_running", health)
             self.assertEqual(health["local_brain"], "desligado")
@@ -441,29 +441,29 @@ class JarvisTest(unittest.TestCase):
             encoding="utf-8")
 
         def candidate(version, extra=""):
-            return real.replace('SERVER_VERSION = "28"',
+            return real.replace('SERVER_VERSION = "29"',
                                 f'SERVER_VERSION = "{version}"') + extra
 
         # igual e menor: não troca
-        for version in ("28", "27"):
+        for version in ("29", "28"):
             new_v, refusal = srv.validate_candidate(candidate(version))
             self.assertIsNone(new_v)
             self.assertIn("já está", refusal)
         # quebrado: não compila
         new_v, refusal = srv.validate_candidate(
-            candidate("29", "\ndef quebrado(:\n"))
+            candidate("30", "\ndef quebrado(:\n"))
         self.assertIsNone(new_v)
         self.assertIn("não compila", refusal)
         # sem SERVER_VERSION / tamanho implausível
         self.assertIsNone(srv.validate_candidate("x" * 20000)[0])
-        self.assertIsNone(srv.validate_candidate(candidate("29")[:500])[0])
+        self.assertIsNone(srv.validate_candidate(candidate("30")[:500])[0])
         # válido
-        self.assertEqual(srv.validate_candidate(candidate("29")),
-                         (29, None))
+        self.assertEqual(srv.validate_candidate(candidate("30")),
+                         (30, None))
 
         tmp = Path(self.tmp.name)
         server_file = tmp / "jarvis_server.py"
-        server_file.write_text(candidate("28"), encoding="utf-8")
+        server_file.write_text(candidate("29"), encoding="utf-8")
         token_file = tmp / "token.txt"
         token_file.write_text("segredo-dele", encoding="utf-8")
         memory_file = tmp / "jarvis_memory.json"
@@ -492,39 +492,39 @@ class JarvisTest(unittest.TestCase):
 
             # versão igual vinda do "GitHub": arquivo intacto
             result = srv.check_and_update(
-                fetch_fn=lambda: candidate("28"),
+                fetch_fn=lambda: candidate("29"),
                 preflight_fn=lambda s, v: (True, ""),
                 restart_fn=restarts.append)
             self.assertFalse(result["updated"])
-            self.assertIn('SERVER_VERSION = "28"',
+            self.assertIn('SERVER_VERSION = "29"',
                           server_file.read_text(encoding="utf-8"))
             self.assertEqual(restarts, [])
 
             # pré-voo reprova: arquivo intacto
             result = srv.check_and_update(
-                fetch_fn=lambda: candidate("29"),
+                fetch_fn=lambda: candidate("30"),
                 preflight_fn=lambda s, v: (False, "caiu ao subir"),
                 restart_fn=restarts.append)
             self.assertFalse(result["updated"])
-            self.assertIn('SERVER_VERSION = "28"',
+            self.assertIn('SERVER_VERSION = "29"',
                           server_file.read_text(encoding="utf-8"))
 
             # válido: troca, backup da antiga, estado, token/memória sãos
             result = srv.check_and_update(
-                fetch_fn=lambda: candidate("29"),
+                fetch_fn=lambda: candidate("30"),
                 preflight_fn=lambda s, v: (True, ""),
                 restart_fn=restarts.append)
             self.assertTrue(result["updated"])
-            self.assertEqual(restarts, [29])
-            self.assertIn('SERVER_VERSION = "29"',
+            self.assertEqual(restarts, [30])
+            self.assertIn('SERVER_VERSION = "30"',
                           server_file.read_text(encoding="utf-8"))
-            self.assertIn('SERVER_VERSION = "28"',
+            self.assertIn('SERVER_VERSION = "29"',
                           (tmp / "jarvis_server.py.bak").read_text(
                               encoding="utf-8"))
             state = json.loads((tmp / "jarvis_update_state.json")
                                .read_text(encoding="utf-8"))
-            self.assertEqual(state["last_update"]["from"], "28")
-            self.assertEqual(state["last_update"]["to"], "29")
+            self.assertEqual(state["last_update"]["from"], "29")
+            self.assertEqual(state["last_update"]["to"], "30")
             self.assertEqual(token_file.read_text(encoding="utf-8"),
                              "segredo-dele")
             self.assertEqual(memory_file.read_text(encoding="utf-8"),
@@ -534,6 +534,33 @@ class JarvisTest(unittest.TestCase):
                 setattr(srv, k, v)
 
     # /status autenticado com versão e autoatualização
+    def test_painel_pc_sem_token_na_pagina(self):
+        # v29: /painel abre sem auth (pagina sem segredo), mas /ask
+        # continua exigindo token; hora responde local, sem cerebro.
+        old_token = srv.TOKEN
+        srv.TOKEN = "token-de-teste"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            with urllib.request.urlopen(base + "/painel", timeout=5) as r:
+                html = r.read().decode("utf-8")
+            self.assertIn("J.A.R.V.I.S.", html)
+            self.assertIn("SpeechRecognition", html)
+            self.assertNotIn("token-de-teste", html)
+            req = urllib.request.Request(
+                base + "/ask",
+                data=json.dumps({"text": "que horas são"}).encode(),
+                headers={"Content-Type": "application/json",
+                         "Authorization": "Bearer token-de-teste"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                hora = json.loads(resp.read().decode())
+            self.assertIn("horas", hora["reply"])
+            self.assertIn("senhor", hora["reply"])
+        finally:
+            server.shutdown(); server.server_close(); srv.TOKEN = old_token
+
     def test_status_endpoint(self):
         old_token = srv.TOKEN
         srv.TOKEN = "token-de-teste"
@@ -549,14 +576,32 @@ class JarvisTest(unittest.TestCase):
                 headers={"Authorization": "Bearer " + srv.TOKEN})
             with urllib.request.urlopen(req, timeout=5) as resp:
                 status = json.loads(resp.read().decode())
-            self.assertEqual(status["server_version"], "28")
-            self.assertEqual(status["version"], 28)
+            self.assertEqual(status["server_version"], "29")
+            self.assertEqual(status["version"], 29)
             self.assertIn("enabled", status["auto_update"])
             self.assertIn("last_update", status["auto_update"])
         finally:
             server.shutdown()
             server.server_close()
             srv.TOKEN = old_token
+
+    def test_ask_stream_chunks(self):
+        # v29 streaming: cérebro em fluxo vira pedaços faláveis e
+        # fecha com done/reply; sem token, 401.
+        old = srv.brain_stream
+        srv.brain_stream = lambda q, mem, context="": iter([
+            "A fotossíntese é o processo pelo qual as plantas ",
+            "convertem luz solar, água e gás carbônico ",
+            "em oxigênio e energia. Segunda frase não entra."])
+        try:
+            items = list(srv.ask_stream("o que é fotossíntese"))
+        finally:
+            srv.brain_stream = old
+        chunks = [i["chunk"] for i in items if "chunk" in i]
+        self.assertGreaterEqual(len(chunks), 1)
+        self.assertTrue(items[-1]["done"])
+        self.assertNotIn("Segunda frase", items[-1]["reply"])
+        self.assertIn("fotossíntese", items[-1]["reply"])
 
 
 if __name__ == "__main__":

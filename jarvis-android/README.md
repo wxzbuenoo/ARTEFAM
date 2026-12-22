@@ -1187,3 +1187,95 @@ instalar evolução manualmente — o JARVIS instala sozinho.
   4 uma última vez pra entrar a v28 no notebook; depois, sozinho.
 - Build manual sem Gradle: `./build-manual.sh jarvis-v28.apk`
   (aapt2 + kotlinc + d8 + zipalign + apksigner, mesma chave debug).
+
+## v29 — voz e painel no PC também (21/12/2026)
+
+Pedido do Lucas: presença do JARVIS no notebook da marcenaria,
+não só no celular.
+
+- **Painel do PC** servido pelo próprio servidor em `GET /painel`,
+  página embutida no `jarvis_server.py` (a autoatualização do
+  notebook traz ela junto, sem arquivo solto): tela cheia estilo
+  filme, reator ARC grande com luz por estado igual ao celular
+  (esperando respira, ouvindo acende com barras reagindo ao nível
+  real do microfone, pensando gira rápido em dourado, falando
+  pulsa, reconectando âmbar), relógio/data discretos e status real
+  (versão do servidor, agentes trabalhando, voz). Nada de preto.
+- **Voz no PC**: reconhecimento do Chrome (Web Speech API, pt-BR)
+  em sentinela — ignora a conversa até ouvir "JARVIS" (variantes
+  djavis/garvis/jarbis valem), aceita comando na mesma frase ou na
+  janela de 15s depois do nome, manda pro `/ask` e toca a resposta
+  do `/voz` (Antônio) nas caixas do PC, chamando de senhor, curto,
+  silêncio enquanto processa. Escuta religa sozinha se cair;
+  enquanto ele fala, a escuta pausa pra não se ouvir. Sem
+  reconhecimento no navegador: aviso honesto na tela + campo de
+  texto como reserva. Permissão de microfone pedida uma vez,
+  explicada em português simples.
+- **Segurança**: a página do painel NÃO contém o token e não libera
+  nada: `/ask`, `/voz` e `/status` continuam exigindo o token
+  (401 sem ele, testado). O token é digitado uma vez no painel,
+  conferido no `/status` e guardado só no `localStorage` do
+  navegador do notebook; botão "trocar chave" apaga. Quem abrir o
+  `/painel` pela rede privada sem a chave só vê o reator e o
+  relógio — não conversa com o cérebro.
+- **Hora/versão locais no servidor**: "que horas são" e "que versão
+  você está" respondem a verdade local, sem cérebro inventando.
+- **Abertura fácil**: `5-ABRIR-PAINEL-JARVIS.bat` no pacote Windows
+  (religa o servidor se estiver parado, abre o painel no Chrome em
+  tela cheia; Edge/navegador padrão como reserva) e
+  `6-PAINEL-AO-LIGAR-O-PC.bat` opcional pra abrir junto com o
+  Windows (rodar de novo desliga; nada forçado). Instalador e
+  arquivo 4 copiam os dois pra pasta do servidor.
+- **Celular v29** (teste da v28: "bem melhor, mas dá pra melhorar",
+  voz menos robótica, mic melhor, "ainda tá lento", "falando sem
+  eu chamar", resposta imediata):
+  - **Sentinela estrito de verdade** (prioridade): janela de
+    conversa de 90s virou 12s (teto 20s do chamado) e só 8s pra
+    emendar depois da resposta; parcial com o nome só acende o
+    painel, quem abre a janela é o resultado final; variantes
+    apertadas (sem prefixo aberto jarv-/charv- que disparava com
+    TV); eco da própria voz detectado por sobreposição de
+    palavras e ignorado; "não entendi, repete" só com chamado
+    confirmado há pouco; **proativo desligado por padrão**
+    (migração única desliga quem tinha o padrão antigo; "liga o
+    proativo" religa). Só fala chamado pelo nome ou em aviso
+    autorizado: timer/lembrete pedido, notificação instantânea
+    ligada, resumo da manhã ligado, anúncio da autoevolução.
+    A revisão completa diz o motivo da última fala.
+  - **Voz menos robótica**: Antônio com prosódia natural
+    (rate -3% / pitch -2Hz no celular e no servidor; -10%/-4Hz
+    arrastava e soava sintético), pausas de gente (320-550ms),
+    menos junções de frase, Google sem desacelerar, TTS do
+    aparelho quase natural, cache de voz novo (v29), frases
+    embutidas regeneradas na prosódia nova, texto limpo pra voz
+    (sem markdown/emoji, "R$ 50" vira "50 reais"). Neural continua
+    sendo quem fala (servidor x Edge em corrida); revisão
+    completa diz a fonte real e o motivo de qualquer queda.
+  - **Resposta imediata (streaming de verdade)**: cérebro em
+    fluxo — servidor `POST /ask-stream` (NDJSON) e nuvem direta
+    (SSE do Kilo); a voz começa na primeira frase/cláusula
+    enquanto o resto ainda gera, próxima pré-buscada enquanto a
+    atual toca. Comando conhecido completo no parcial estável
+    executa sem esperar o silêncio final. Fila de fragmentos
+    200-600ms, silêncios do reconhecedor 0,9-1,4s. Medido local:
+    primeiro pedaço falável do cérebro em 1,15-1,38s, voz da
+    frase em ~1s; revisão completa fala o tempo até a primeira
+    palavra. Comando local e frase comum: instantâneos
+    (embutida/cache).
+  - **Microfone**: silêncios mais curtos sem cortar (parciais e
+    junção protegem a pausa), alternativas pontuadas e correção
+    de comandos conhecidos mantidos, Google primeiro pra captar
+    de longe. Celular na mesa, mic descoberto, capta melhor que
+    no bolso — promessa honesta, sem milagre de filme.
+  - Comando "abre o painel do PC" abre o painel do notebook no
+    navegador; revisão completa menciona painel e voz no PC.
+    Instala sozinho pela autoevolução da v28 (mesma chave, SHA
+    conferido). Build confere versionCode manifest = gradle
+    (armadilha achada: manifest preso na 28 gerava APK 28).
+- Testes locais: palavra de ativação do painel 11/11; sentinela
+  do celular 13/13 (conversa/TV/eco próprio não disparam, janela
+  e follow-up fecham sozinhos); suíte do servidor 16/16
+  (inclui streaming), `/painel` 200 sem token na página,
+  `/ask`+`/ask-stream`+`/voz` sem token 401, `/voz` MP3 válido,
+  streaming medido. Microfone/caixas do notebook e voz/mic/
+  velocidade no celular só o Lucas confirma no aparelho.

@@ -36,6 +36,8 @@ if exist "%~dp0iniciar-jarvis.bat" copy /y "%~dp0iniciar-jarvis.bat" "%DEST%\ini
 if exist "%~dp0detectar-python.ps1" copy /y "%~dp0detectar-python.ps1" "%DEST%\detectar-python.ps1" >nul
 rem v27: atualiza o cerebro do servidor com o arquivo novo do zip
 if exist "%~dp0jarvis_server.py" copy /y "%~dp0jarvis_server.py" "%DEST%\jarvis_server.py" >nul
+if exist "%~dp05-ABRIR-PAINEL-JARVIS.bat" copy /y "%~dp05-ABRIR-PAINEL-JARVIS.bat" "%DEST%\5-ABRIR-PAINEL-JARVIS.bat" >nul
+if exist "%~dp06-PAINEL-AO-LIGAR-O-PC.bat" copy /y "%~dp06-PAINEL-AO-LIGAR-O-PC.bat" "%DEST%\6-PAINEL-AO-LIGAR-O-PC.bat" >nul
 
 echo Parando qualquer servidor antigo...
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*jarvis_server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"

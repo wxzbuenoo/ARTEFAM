@@ -71,6 +71,22 @@ Pra DESLIGAR a atualizacao automatica: crie um arquivo vazio
 chamado sem-auto-update.txt na pasta %USERPROFILE%\JARVIS-Servidor
 (apague o arquivo pra religar).
 
+PAINEL E VOZ NO PC (v29)
+------------------------
+O JARVIS agora tambem mora na tela do notebook: reator aceso,
+ouvindo voce chamar e respondendo nas caixas do PC.
+1. Dois cliques em 5-ABRIR-PAINEL-JARVIS.bat (abre no Chrome,
+   tela cheia; Esc sai da tela cheia, Alt+F4 fecha).
+2. Primeira vez: cole a chave do arquivo 2 (fica guardada so
+   neste navegador) e clique Ativar. O Chrome pede o microfone:
+   clique Permitir.
+3. Fale: "JARVIS, que horas sao". Ele acende, pensa e responde
+   falando. Sem o nome JARVIS, ele ignora a conversa.
+Quer que o painel abra sozinho ao entrar no Windows? Rode o
+arquivo 6 uma vez (rode de novo pra desligar). E opcional.
+Sem Chrome, ele abre no navegador padrao e da pra digitar o
+comando; ouvir voz e coisa do Chrome/Edge.
+
 ARQUIVOS
 --------
 1-INSTALAR-JARVIS.bat ............ instala e liga tudo
@@ -78,6 +94,9 @@ ARQUIVOS
 3-PARAR-JARVIS.bat ............... para o servidor agora
 4-TESTAR-E-LIGAR-JARVIS.bat ...... religa e mostra ONLINE ou o erro
                                      (sem token na tela, pode fotografar)
+5-ABRIR-PAINEL-JARVIS.bat ........ painel tela cheia + voz no PC
+6-PAINEL-AO-LIGAR-O-PC.bat ....... opcional: painel abre com o Windows
+                                     (rode de novo pra desligar)
 detectar-python.ps1 .............. acha o Python de verdade
 jarvis_server.py ................. o cérebro (Python, sem instalar nada)
 iniciar-jarvis.bat / .vbs ........ ligam o servidor escondido

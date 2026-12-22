@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Servidor do agente JARVIS (super IA, v28) — cérebro fora do celular.
+Servidor do agente JARVIS (super IA, v29) — cérebro fora do celular.
 
 Roda em qualquer lugar com Python 3 (PC de casa, Raspberry Pi, mini PC):
     JARVIS_TOKEN=um-segredo-so-do-lucas python3 jarvis_server.py
@@ -22,7 +22,7 @@ se configurado, tenta o local primeiro e cai pra nuvem se falhar.
 
 v28: voz neural NO SERVIDOR — POST /voz (autenticado, mesmo token)
 recebe {"text": "..."} e devolve o mp3 do Antônio
-(pt-BR-AntonioNeural, rate -10%, pitch -4Hz, iguais ao app) gerado
+(pt-BR-AntonioNeural, rate -3%, pitch -2Hz, iguais ao app) gerado
 aqui via Edge Read Aloud v2, com cache em memória e em disco
 (voz_cache/ ao lado do script). O celular só toca o mp3: se a rede
 do aparelho bloquear o Edge, quem fala com a Microsoft é o notebook.
@@ -35,6 +35,15 @@ arquivo, reinicia e confere o /health; se falhar, um vigia volta
 pra versão anterior sozinho. Token e memória nunca são tocados.
 Desligar: JARVIS_NO_AUTO_UPDATE=1 ou arquivo sem-auto-update.txt
 ao lado do script.
+
+v29: presença no PC — GET /painel serve a página do painel (reator
+ARC tela cheia, luz por estado, relógio, status real) embutida
+neste arquivo, pra autoatualização trazer ela junto. No Chrome do
+notebook, o reconhecimento de voz (Web Speech API, pt-BR) ouve a
+palavra JARVIS em sentinela, manda o comando pro /ask e toca a
+resposta do /voz nas caixas do PC. A página NÃO contém o token:
+ele é digitado uma vez no painel e fica só no navegador do dono;
+sem token certo, /ask, /voz e /status continuam 401.
 """
 import base64
 import hashlib
@@ -67,7 +76,7 @@ HOST = os.environ.get("JARVIS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("JARVIS_PORT", "8765"))
 LOCK = threading.Lock()  # só em volta de load/save/mutação da memória
 
-SERVER_VERSION = "28"
+SERVER_VERSION = "29"
 VERSION = int(SERVER_VERSION)
 STARTED_AT = time.monotonic()
 MAX_WORKERS = 5
@@ -106,6 +115,7 @@ SKILLS = [
     "agentes em paralelo", "segurança do celular",
     "controle do celular (local no app)", "ponte com a Gi",
     "voz neural no servidor (Antônio, POST /voz)",
+    "painel e voz no PC (GET /painel, ouve JARVIS no notebook)",
     "cérebro local opcional (Ollama)",
     "autoevolução segura (aprende e propõe, mudança só com o sim)",
 ]
@@ -225,6 +235,173 @@ def brain(question, mem, context=""):
         messages.append({"role": role, "content": content})
     messages.append({"role": "user", "content": question})
     return _brain_local(messages) or _brain_cloud(messages)
+
+
+def _brain_messages(question, mem, context=""):
+    facts = "; ".join(mem["facts"][-10:])
+    system = KNOWLEDGE
+    if facts:
+        system += " Fatos guardados: " + facts + "."
+    if context:
+        system += " Contexto do celular: " + context
+    messages = [{"role": "system", "content": system}]
+    for role, content in mem["history"][-6:]:
+        messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": question})
+    return messages
+
+
+def brain_stream(question, mem, context=""):
+    """v29 STREAMING: gera a resposta em fluxo (deltas de texto).
+
+    Nuvem Kilo com stream=true (SSE); Ollama local em fluxo se
+    configurado. Quem chama corta na primeira frase/cláusula e a
+    voz começa enquanto o resto ainda gera.
+    """
+    messages = _brain_messages(question, mem, context)
+    if local_brain_configured():
+        body = {"model": LOCAL_BRAIN_MODEL, "messages": messages,
+                "stream": True, "options": {"num_predict": 160}}
+        req = urllib.request.Request(
+            LOCAL_BRAIN_URL + "/api/chat",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(
+                    req, timeout=LOCAL_BRAIN_TIMEOUT) as resp:
+                got = False
+                for raw in resp:
+                    try:
+                        data = json.loads(raw.decode())
+                    except Exception:
+                        continue
+                    delta = (data.get("message") or {}).get("content") or ""
+                    if delta:
+                        got = True
+                        yield delta
+                    if data.get("done"):
+                        break
+                if got:
+                    return
+        except Exception:
+            pass
+    models = [
+        ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+         {"reasoning": {"effort": "none"}}),
+        ("liquid/lfm-3-1.7b:free",
+         {"chat_template_kwargs": {"enable_thinking": False}}),
+        ("kilo-auto/free", {}),
+    ]
+    for model, extra in models:
+        body = {"model": model, "messages": messages,
+                "max_tokens": 320, "stream": True}
+        body.update(extra)
+        req = urllib.request.Request(
+            "https://ai-gateway.kilo.ai/api/v1/chat/completions",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json",
+                     "Accept": "text/event-stream"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                got = False
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        data = json.loads(data_str)
+                    except Exception:
+                        continue
+                    delta = ((data.get("choices") or [{}])[0]
+                             .get("delta") or {}).get("content")
+                    if isinstance(delta, str) and delta:
+                        got = True
+                        yield delta
+                if got:
+                    return
+        except Exception:
+            continue
+
+
+def _stream_chunks(deltas):
+    """Corta o fluxo em pedaços faláveis: frase fechada ou
+    cláusula longa; para no fim da primeira frase (resposta curta,
+    igual ao _shorten)."""
+    buf = ""
+    for delta in deltas:
+        buf += delta
+        while True:
+            cut = -1
+            sentence_end = False
+            for i, c in enumerate(buf):
+                if c in ".!?" and i + 1 >= 18 and \
+                        (i == len(buf) - 1 or buf[i + 1] == " "):
+                    cut, sentence_end = i + 1, True
+                    break
+                if c in ",;:" and i + 1 >= 42:
+                    cut = i + 1
+                    break
+            if cut < 0 and len(buf) >= 95:
+                space = buf.rfind(" ", 0, 95)
+                if space >= 40:
+                    cut = space
+            if cut < 0:
+                break
+            if not sentence_end and len(buf) - cut < 12:
+                break
+            chunk = re.sub(r"\s+", " ", buf[:cut]).strip()
+            buf = buf[cut:]
+            if chunk:
+                yield chunk
+            if sentence_end:
+                return
+    tail = re.sub(r"\s+", " ", buf).strip()
+    if tail:
+        yield _shorten(tail)
+
+
+def ask_stream(text, context=""):
+    """v29: resposta em fluxo. Pergunta livre pro cérebro flui de
+    verdade; verdade local/ferramenta/composto vai num pedaço só
+    (mesmo caminho do ask). Gera dicts {"chunk": ...} e fecha com
+    {"done": True, "reply": ...}."""
+    t = norm(text)
+    plain_brain = not (
+        re.search(r"\b(que horas|hora agora|horas sao|que dia|data de hoje)\b", t)
+        or re.search(r"\b(que versao|qual sua versao|versao voce esta)\b", t)
+        or re.search(r"\b(cancela|cancelar|para|parar)\b.*\bagentes\b", t)
+        or "quantos agentes" in t or "status dos agentes" in t
+        or "quais agentes" in t or "agentes trabalhando" in t
+        or split_composite(text)
+        or (classify(text) or {}).get("kind") not in (None, "brain"))
+    if not plain_brain:
+        result = ask(text, context)
+        yield {"chunk": result["reply"]}
+        yield {"done": True, "reply": result["reply"],
+               "agent": result["agent"]}
+        return
+    snapshot = memory_snapshot()
+    parts = []
+    for chunk in _stream_chunks(brain_stream(text, snapshot, context)):
+        parts.append(chunk)
+        yield {"chunk": chunk}
+    if not parts:
+        result = ask(text, context)
+        yield {"chunk": result["reply"]}
+        yield {"done": True, "reply": result["reply"],
+               "agent": result["agent"]}
+        return
+    reply = " ".join(parts)
+    with LOCK:
+        mem = load_memory()
+        mem["history"].append(["user", text])
+        mem["history"].append(["assistant", reply])
+        mem["history"] = mem["history"][-12:]
+        save_memory(mem)
+    yield {"done": True, "reply": reply, "agent": "Agente Cérebro"}
 
 
 # ------------------------------------------------------- clima e cotação
@@ -719,6 +896,19 @@ def _clean_fragment(text):
 
 def ask(text, context=""):
     t = norm(text)
+    # Hora/data/versão: verdade local, sem cérebro inventando.
+    if re.search(r"\b(que horas|hora agora|horas sao|que dia|data de hoje)\b", t):
+        agora = datetime.now()
+        dias = ["segunda-feira", "terça-feira", "quarta-feira",
+                "quinta-feira", "sexta-feira", "sábado", "domingo"]
+        reply = (f"São {agora.hour} horas e {agora.minute:02d} minutos de "
+                 f"{dias[agora.weekday()]}, dia {agora.day}, senhor.")
+        return {"reply": reply, "agent": "Agente Voz", "skills": SKILLS,
+                "agents": agents_snapshot()}
+    if re.search(r"\b(que versao|qual sua versao|versao voce esta)\b", t):
+        return {"reply": f"Servidor na versão {VERSION}, senhor.",
+                "agent": "Agente Voz", "skills": SKILLS,
+                "agents": agents_snapshot()}
     # Comandos meta respondem a verdade do registro, sem se registrar
     # (senão o status contaria ele mesmo rodando).
     if re.search(r"\b(cancela|cancelar|para|parar)\b.*\bagentes\b", t) \
@@ -776,14 +966,15 @@ def ask(text, context=""):
 # ------------------------------------------- voz neural no servidor
 # Mesmo protocolo v2 do app (CloudVoice.kt): Edge Read Aloud em
 # api.msedgeservices.com, token Sec-MS-GEC "<16hex>-<64hex>", voz
-# pt-BR-AntonioNeural, prosody pitch -4Hz / rate -10%. Só stdlib:
+# pt-BR-AntonioNeural, prosody pitch -2Hz / rate -3%. Só stdlib:
 # websocket montado na mão sobre ssl, igual ao cliente Android.
 # A chave abaixo é a pública do serviço Read Aloud (a mesma que o
 # navegador Edge e o app usam) — NÃO é segredo do Lucas; o segredo
 # dele continua sendo só o JARVIS_TOKEN que protege o /voz.
 VOICE_NAME = "pt-BR-AntonioNeural"
-VOICE_RATE = "-10%"
-VOICE_PITCH = "-4Hz"
+# v29 voz menos robótica: -10%/-4Hz processava demais o Antônio.
+VOICE_RATE = "-3%"
+VOICE_PITCH = "-2Hz"
 VOICE_MAX_CHARS = 600
 VOICE_TIMEOUT = 8           # s no total por frase (curto de propósito)
 VOICE_CACHE_DIR = HERE / "voz_cache"
@@ -1225,7 +1416,7 @@ def validate_candidate(source):
     if new_version <= VERSION:
         return None, (f"remoto é v{new_version}, "
                       f"servidor já está na v{VERSION}")
-    for marker in ("class Handler", "ThreadingHTTPServer", "/voz"):
+    for marker in ("class Handler", "ThreadingHTTPServer", "/voz", "/painel", "/ask-stream"):
         if marker not in source:
             return None, f"código sem {marker!r} — não parece o servidor"
     try:
@@ -1471,6 +1662,500 @@ def update_status():
             "last_update": state.get("last_update")}
 
 
+# Painel do PC (v29): página embutida neste arquivo pra autoatualização
+# trazer ela junto. A página NÃO contém o token: ele é digitado uma vez
+# no painel e fica só no localStorage do navegador do notebook.
+PANEL_HTML = r'''
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS — Painel</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#020617;
+    font-family:"Segoe UI", system-ui, sans-serif; color:#e2e8f0; }
+  #ceu { position:fixed; inset:0; display:block; }
+  .topo { position:fixed; top:22px; left:0; right:0; text-align:center;
+    pointer-events:none; }
+  .topo h1 { font-size:15px; letter-spacing:.55em; font-weight:600;
+    color:#7dd3fc; text-indent:.55em; }
+  #relogio { margin-top:6px; font-size:34px; font-weight:300; color:#f1f5f9; }
+  #data { font-size:13px; color:#94a3b8; text-transform:capitalize; }
+  #estado { position:fixed; left:0; right:0; bottom:92px; text-align:center;
+    font-size:14px; letter-spacing:.25em; text-transform:uppercase;
+    color:#7dd3fc; pointer-events:none; }
+  #legenda { position:fixed; left:8%; right:8%; bottom:52px; text-align:center;
+    font-size:19px; color:#f8fafc; text-shadow:0 2px 14px #000;
+    pointer-events:none; min-height:26px; }
+  #status { position:fixed; left:18px; bottom:16px; font-size:12px;
+    color:#64748b; pointer-events:none; }
+  #trocarChave { position:fixed; right:18px; bottom:12px; background:none;
+    border:1px solid #1e3a5f; color:#64748b; border-radius:8px;
+    padding:5px 10px; font-size:12px; cursor:pointer; }
+  #trocarChave:hover { color:#bae6fd; border-color:#0369a1; }
+  .tela { position:fixed; inset:0; display:flex; align-items:center;
+    justify-content:center; background:rgba(2,6,23,.72); z-index:10; }
+  .cartao { max-width:520px; width:92%; background:#0b1226;
+    border:1px solid #155e86; border-radius:18px; padding:34px 36px;
+    text-align:center; box-shadow:0 0 70px rgba(14,165,233,.35); }
+  .cartao h2 { font-size:22px; font-weight:600; color:#e0f2fe;
+    margin-bottom:12px; }
+  .cartao p { font-size:15px; line-height:1.55; color:#cbd5e1;
+    margin-bottom:16px; }
+  .cartao input { width:100%; padding:13px 14px; font-size:15px;
+    border-radius:10px; border:1px solid #155e86; background:#020617;
+    color:#f1f5f9; margin-bottom:14px; }
+  .botao { display:inline-block; padding:14px 34px; font-size:17px;
+    font-weight:600; color:#082f49; background:linear-gradient(180deg,#7dd3fc,#0ea5e9);
+    border:none; border-radius:999px; cursor:pointer;
+    box-shadow:0 0 34px rgba(14,165,233,.55); }
+  .botao:hover { filter:brightness(1.12); }
+  #erroChave { color:#fca5a5; font-size:14px; min-height:20px; }
+  #digitar { position:fixed; left:50%; transform:translateX(-50%);
+    bottom:118px; display:none; gap:8px; z-index:5; }
+  #digitar input { width:min(480px,72vw); padding:11px 14px; font-size:15px;
+    border-radius:999px; border:1px solid #155e86; background:rgba(2,6,23,.85);
+    color:#f1f5f9; }
+  #digitar button { padding:11px 20px; border-radius:999px; border:none;
+    background:#0ea5e9; color:#082f49; font-weight:600; cursor:pointer; }
+  .oculto { display:none !important; }
+</style>
+</head>
+<body>
+<canvas id="ceu"></canvas>
+<div class="topo">
+  <h1>J.A.R.V.I.S.</h1>
+  <div id="relogio">--:--</div>
+  <div id="data"></div>
+</div>
+<div id="estado">esperando</div>
+<div id="legenda"></div>
+<div id="status">servidor…</div>
+<button id="trocarChave" title="Apaga a chave guardada neste navegador">trocar chave</button>
+
+<form id="digitar">
+  <input id="textoDigitado" placeholder="Digite o comando, senhor" autocomplete="off">
+  <button type="submit">Enviar</button>
+</form>
+
+<div class="tela" id="telaChave">
+  <div class="cartao">
+    <h2>Chave do JARVIS</h2>
+    <p>Pra este painel falar com o cérebro, cole aqui a chave (token) uma
+       vez só. Ela fica guardada <b>só neste navegador, neste notebook</b> —
+       não vai pra internet nem aparece nesta página.<br>
+       Pra ver a chave: arquivo <b>2-MOSTRAR-DADOS-PARA-CELULAR</b>.
+       Não mande foto dela pra ninguém.</p>
+    <input id="campoChave" type="password" placeholder="Cole a chave aqui" autocomplete="off">
+    <div id="erroChave"></div>
+    <button class="botao" id="btnChave">Conectar</button>
+  </div>
+</div>
+
+<div class="tela oculto" id="telaAtivar">
+  <div class="cartao">
+    <h2>Ativar o JARVIS neste PC</h2>
+    <p>Ao ativar, o Chrome vai pedir permissão pro <b>microfone</b>:
+       clique em <b>Permitir</b>. É pra ele ouvir quando você chamar
+       “JARVIS”. Ele ignora o resto da conversa e só age depois do nome.</p>
+    <button class="botao" id="btnAtivar">Ativar</button>
+    <p id="avisoSemVoz" class="oculto" style="margin-top:16px;color:#fbbf24">
+       Este navegador não tem reconhecimento de voz. Use o Chrome pra falar
+       com ele; aqui dá pra digitar o comando.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ===== lógica da palavra de ativação (testável fora do navegador) ===== */
+// [INICIO-LOGICA]
+function normalizar(s) {
+  return (s || "").toLowerCase().normalize("NFD")
+    .replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ").trim();
+}
+var RE_NOME = /\b(jarvis|djavis|djarvis|jarbis|garvis|jarvins|jarvi)\b/;
+// Decide o que fazer com uma frase ouvida.
+// acordado=true: ele já ouviu o nome e espera o comando.
+// Retorna {tipo:"ignorar"} | {tipo:"acordou"} | {tipo:"comando", comando}
+function detectar(texto, acordado) {
+  var t = normalizar(texto);
+  if (!t) return { tipo: "ignorar" };
+  var m = t.match(RE_NOME);
+  if (m) {
+    var depois = t.slice(m.index + m[0].length).trim()
+      .replace(/^(por favor|ai|e|entao)\b\s*/, "").trim();
+    if (depois.length >= 2) return { tipo: "comando", comando: depois };
+    return { tipo: "acordou" };
+  }
+  if (acordado) return { tipo: "comando", comando: t };
+  return { tipo: "ignorar" };
+}
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { detectar: detectar, normalizar: normalizar };
+}
+// [FIM-LOGICA]
+
+/* ===== estado e desenho do reator ===== */
+var estado = "esperando"; // esperando|ouvindo|pensando|falando|reconectando
+var nivelMic = 0, nivelSuave = 0;
+var CORES = { esperando:"#38bdf8", ouvindo:"#22d3ee", pensando:"#fbbf24",
+              falando:"#60a5fa", reconectando:"#f59e0b" };
+var ROTULOS = { esperando:"diga JARVIS", ouvindo:"ouvindo, senhor",
+                pensando:"trabalhando…", falando:"", reconectando:"reconectando a escuta…" };
+var canvas = document.getElementById("ceu"), ctx = canvas.getContext("2d");
+var particulas = [];
+function dimensionar() {
+  canvas.width = innerWidth * devicePixelRatio;
+  canvas.height = innerHeight * devicePixelRatio;
+  particulas = [];
+  for (var i = 0; i < 90; i++) particulas.push({
+    x: Math.random(), y: Math.random(), r: Math.random() * 1.8 + .4,
+    v: Math.random() * .00022 + .00005 });
+}
+addEventListener("resize", dimensionar); dimensionar();
+
+function desenhar(agora) {
+  var W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2;
+  var base = Math.min(W, H);
+  var cor = CORES[estado] || CORES.esperando;
+  nivelSuave += (nivelMic - nivelSuave) * .25;
+  var pulso = estado === "falando"
+    ? .5 + .5 * Math.sin(agora / 130)
+    : estado === "ouvindo" ? Math.min(1, nivelSuave * 1.6)
+    : .5 + .5 * Math.sin(agora / 1400);
+  var brilho = estado === "esperando" ? .45 + .25 * pulso
+             : estado === "reconectando" ? .35 + .3 * (Math.sin(agora / 300) > 0 ? 1 : 0)
+             : .75 + .45 * pulso;
+
+  var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .85);
+  g.addColorStop(0, "#0c2a4a"); g.addColorStop(.45, "#061a33");
+  g.addColorStop(1, "#020617");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = "rgba(125,211,252,.55)";
+  particulas.forEach(function (p) {
+    p.y -= p.v; if (p.y < 0) p.y = 1;
+    ctx.beginPath();
+    ctx.arc(p.x * W, p.y * H, p.r * devicePixelRatio, 0, 7); ctx.fill();
+  });
+
+  // halo
+  var halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .42);
+  halo.addColorStop(0, cor + "55"); halo.addColorStop(1, cor + "00");
+  ctx.globalAlpha = brilho; ctx.fillStyle = halo;
+  ctx.beginPath(); ctx.arc(cx, cy, base * .42, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1;
+
+  var R = base * .30;
+  function anel(raio, largura, segmentos, velocidade, alfa) {
+    ctx.save(); ctx.translate(cx, cy);
+    ctx.rotate(agora * velocidade);
+    ctx.strokeStyle = cor; ctx.globalAlpha = alfa * brilho;
+    ctx.lineWidth = largura * devicePixelRatio;
+    ctx.shadowColor = cor; ctx.shadowBlur = 18 * devicePixelRatio * brilho;
+    for (var i = 0; i < segmentos; i++) {
+      var a0 = (i / segmentos) * Math.PI * 2;
+      var a1 = a0 + (Math.PI * 2 / segmentos) * .72;
+      ctx.beginPath(); ctx.arc(0, 0, raio, a0, a1); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  var giro = estado === "pensando" ? .0016 : .00022;
+  anel(R, 10, 10, giro, .95);
+  anel(R * .86, 5, 24, -giro * 1.7, .8);
+  anel(R * .70, 3, 60, giro * .6, .55);
+
+  // barras reagindo à voz em volta do reator
+  if (estado === "ouvindo" || estado === "falando") {
+    ctx.save(); ctx.translate(cx, cy);
+    ctx.strokeStyle = cor; ctx.lineWidth = 3 * devicePixelRatio;
+    ctx.shadowColor = cor; ctx.shadowBlur = 12 * devicePixelRatio;
+    for (var i = 0; i < 48; i++) {
+      var ang = (i / 48) * Math.PI * 2;
+      var onda = estado === "falando"
+        ? .35 + .65 * Math.abs(Math.sin(agora / 160 + i * 1.7))
+        : Math.min(1, nivelSuave * (0.7 + 0.6 * Math.abs(Math.sin(i * 2.3 + agora / 90))));
+      var r1 = R * 1.10, r2 = r1 + base * .055 * onda;
+      ctx.globalAlpha = .35 + .65 * onda;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(ang) * r1, Math.sin(ang) * r1);
+      ctx.lineTo(Math.cos(ang) * r2, Math.sin(ang) * r2);
+      ctx.stroke();
+    }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+
+  // núcleo + triângulo
+  var rn = R * .52 * (1 + .05 * pulso);
+  var ng = ctx.createRadialGradient(cx, cy, 0, cx, cy, rn);
+  ng.addColorStop(0, "#ffffff"); ng.addColorStop(.35, "#bae6fd");
+  ng.addColorStop(.75, cor); ng.addColorStop(1, cor + "22");
+  ctx.globalAlpha = Math.min(1, brilho + .15); ctx.fillStyle = ng;
+  ctx.shadowColor = cor; ctx.shadowBlur = 60 * devicePixelRatio * brilho;
+  ctx.beginPath(); ctx.arc(cx, cy, rn, 0, 7); ctx.fill();
+  ctx.shadowBlur = 0; ctx.globalAlpha = .9;
+  ctx.strokeStyle = "#e0f2fe"; ctx.lineWidth = 3 * devicePixelRatio;
+  ctx.beginPath();
+  for (var k = 0; k < 3; k++) {
+    var a = -Math.PI / 2 + k * (Math.PI * 2 / 3) + agora * .00012;
+    var px = cx + Math.cos(a) * rn * .62, py = cy + Math.sin(a) * rn * .62;
+    k === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+  }
+  ctx.closePath(); ctx.stroke(); ctx.globalAlpha = 1;
+  requestAnimationFrame(desenhar);
+}
+requestAnimationFrame(desenhar);
+
+function porEstado(novo) {
+  estado = novo;
+  document.getElementById("estado").textContent = ROTULOS[novo] || "";
+  document.getElementById("estado").style.color = CORES[novo];
+}
+function legenda(texto) {
+  document.getElementById("legenda").textContent = texto || "";
+}
+
+/* ===== relógio e status real ===== */
+function relogio() {
+  var d = new Date();
+  document.getElementById("relogio").textContent =
+    d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  document.getElementById("data").textContent =
+    d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+}
+relogio(); setInterval(relogio, 10000);
+
+var chave = localStorage.getItem("jarvis_chave") || "";
+var servidorOk = false;
+function conferirServidor() {
+  fetch("/health").then(function (r) { return r.json(); }).then(function (h) {
+    servidorOk = true;
+    document.getElementById("status").textContent =
+      "servidor v" + h.version + " online · agentes trabalhando: " +
+      h.agents_running + " · voz " + (h.voz || "");
+    if (estado === "reconectando") porEstado("esperando");
+  }).catch(function () {
+    servidorOk = false;
+    document.getElementById("status").textContent = "servidor não respondeu";
+    if (estado === "esperando" || estado === "ouvindo") porEstado("reconectando");
+  });
+}
+conferirServidor(); setInterval(conferirServidor, 10000);
+
+/* ===== chave (token): só neste navegador ===== */
+function mostrar(id, sim) {
+  document.getElementById(id).classList.toggle("oculto", !sim);
+}
+if (chave) { mostrar("telaChave", false); mostrar("telaAtivar", true); }
+document.getElementById("trocarChave").onclick = function () {
+  localStorage.removeItem("jarvis_chave"); location.reload();
+};
+document.getElementById("btnChave").onclick = function () {
+  var valor = document.getElementById("campoChave").value.trim();
+  var erro = document.getElementById("erroChave");
+  if (!valor) { erro.textContent = "Cole a chave primeiro, senhor."; return; }
+  erro.textContent = "Conferindo…";
+  fetch("/status", { headers: { "Authorization": "Bearer " + valor } })
+    .then(function (r) {
+      if (!r.ok) throw new Error("chave recusada");
+      chave = valor;
+      localStorage.setItem("jarvis_chave", valor);
+      mostrar("telaChave", false); mostrar("telaAtivar", true);
+    })
+    .catch(function () {
+      erro.textContent = "Essa chave não bateu. Confira no arquivo 2 e tente de novo.";
+    });
+};
+
+/* ===== conversa: /ask + /voz (Antônio) ===== */
+var ocupado = false;
+function falar(texto, depois) {
+  porEstado("falando"); legenda(texto);
+  fetch("/voz", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + chave,
+               "Content-Type": "application/json" },
+    body: JSON.stringify({ text: texto })
+  }).then(function (r) {
+    if (!r.ok) throw new Error("voz " + r.status);
+    return r.blob();
+  }).then(function (blob) {
+    var audio = new Audio(URL.createObjectURL(blob));
+    audio.onended = audio.onerror = function () { depois && depois(); };
+    audio.play().catch(function () { depois && depois(); });
+  }).catch(function () {
+    // reserva honesta: voz do próprio navegador
+    try {
+      var u = new SpeechSynthesisUtterance(texto);
+      u.lang = "pt-BR"; u.rate = .95;
+      u.onend = u.onerror = function () { depois && depois(); };
+      speechSynthesis.speak(u);
+    } catch (e) { depois && depois(); }
+  });
+}
+function executar(comando) {
+  if (ocupado || !comando) return;
+  ocupado = true; acordado = false;
+  pararEscuta(); porEstado("pensando"); legenda("");
+  var ctrl = new AbortController();
+  var limite = setTimeout(function () { ctrl.abort(); }, 90000);
+  fetch("/ask", {
+    method: "POST", signal: ctrl.signal,
+    headers: { "Authorization": "Bearer " + chave,
+               "Content-Type": "application/json" },
+    body: JSON.stringify({ text: comando, context: "painel do PC da marcenaria" })
+  }).then(function (r) {
+    if (r.status === 401) throw new Error("chave");
+    return r.json();
+  }).then(function (res) {
+    clearTimeout(limite);
+    var resposta = (res && (res.reply || res.resposta || res.text)) ||
+      "Feito, senhor.";
+    falar(resposta, function () {
+      ocupado = false; porEstado("esperando"); legenda("");
+      ligarEscuta();
+    });
+  }).catch(function (e) {
+    clearTimeout(limite);
+    var msg = e.message === "chave"
+      ? "A chave guardada não bate mais, senhor. Toque em trocar chave."
+      : "Não consegui falar com o cérebro agora, senhor.";
+    falar(msg, function () {
+      ocupado = false; porEstado("esperando"); ligarEscuta();
+    });
+  });
+}
+document.getElementById("digitar").onsubmit = function (ev) {
+  ev.preventDefault();
+  var campo = document.getElementById("textoDigitado");
+  var t = campo.value.trim(); campo.value = "";
+  if (t) executar(t);
+};
+
+/* ===== escuta sentinela (Web Speech API do Chrome) ===== */
+var Reconhecedor = window.SpeechRecognition || window.webkitSpeechRecognition;
+var rec = null, escutando = false, acordado = false, prazoAcordado = null;
+var reinicio = null, falhasSeguidas = 0;
+
+function ligarEscuta() {
+  if (!Reconhecedor || escutando || ocupado) return;
+  try { rec.start(); } catch (e) { /* já ligando */ }
+}
+function pararEscuta() {
+  if (rec && escutando) { try { rec.stop(); } catch (e) {} }
+}
+function agendarReligada() {
+  if (ocupado) return;
+  clearTimeout(reinicio);
+  var espera = Math.min(4000, 400 * Math.pow(1.6, falhasSeguidas));
+  reinicio = setTimeout(ligarEscuta, espera);
+}
+function prepararReconhecedor() {
+  rec = new Reconhecedor();
+  rec.lang = "pt-BR"; rec.continuous = true; rec.interimResults = true;
+  rec.maxAlternatives = 3;
+  rec.onstart = function () {
+    escutando = true; falhasSeguidas = 0;
+    if (!ocupado) porEstado(acordado ? "ouvindo" : "esperando");
+  };
+  rec.onresult = function (ev) {
+    for (var i = ev.resultIndex; i < ev.results.length; i++) {
+      var resultado = ev.results[i];
+      var frase = resultado[0].transcript;
+      if (!resultado.isFinal) {
+        // só acende a luz; comando só com a frase fechada
+        if (!ocupado && detectar(frase, acordado).tipo !== "ignorar")
+          porEstado("ouvindo");
+        continue;
+      }
+      if (ocupado) continue;
+      var decisao = detectar(frase, acordado);
+      // tenta as alternativas se a primeira não acordou
+      for (var a = 1; decisao.tipo === "ignorar" && a < resultado.length; a++)
+        decisao = detectar(resultado[a].transcript, acordado);
+      if (decisao.tipo === "acordou") {
+        acordado = true; porEstado("ouvindo"); legenda("");
+        clearTimeout(prazoAcordado);
+        prazoAcordado = setTimeout(function () {
+          acordado = false;
+          if (!ocupado) porEstado("esperando");
+        }, 15000);
+      } else if (decisao.tipo === "comando") {
+        clearTimeout(prazoAcordado);
+        executar(decisao.comando);
+      }
+    }
+  };
+  rec.onerror = function (ev) {
+    if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+      legenda("Microfone bloqueado, senhor. Permita o microfone no cadeado da barra de endereço e recarregue.");
+      porEstado("reconectando");
+      document.getElementById("digitar").style.display = "flex";
+      return;
+    }
+    falhasSeguidas++;
+  };
+  rec.onend = function () {
+    escutando = false;
+    if (!ocupado) { porEstado("reconectando"); agendarReligada(); }
+  };
+}
+
+/* nível real do microfone pras barras */
+function ligarMedidor() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+  navigator.mediaDevices.getUserMedia({ audio: {
+      echoCancellation: true, noiseSuppression: true } })
+    .then(function (stream) {
+      var ac = new (window.AudioContext || window.webkitAudioContext)();
+      var fonte = ac.createMediaStreamSource(stream);
+      var analisador = ac.createAnalyser(); analisador.fftSize = 512;
+      fonte.connect(analisador);
+      var dados = new Uint8Array(analisador.frequencyBinCount);
+      (function medir() {
+        analisador.getByteTimeDomainData(dados);
+        var soma = 0;
+        for (var i = 0; i < dados.length; i++) {
+          var v = (dados[i] - 128) / 128; soma += v * v;
+        }
+        nivelMic = Math.min(1, Math.sqrt(soma / dados.length) * 4);
+        requestAnimationFrame(medir);
+      })();
+    })
+    .catch(function () { /* sem medidor, a escuta segue */ });
+}
+
+document.getElementById("btnAtivar").onclick = function () {
+  mostrar("telaAtivar", false);
+  if (document.documentElement.requestFullscreen)
+    document.documentElement.requestFullscreen().catch(function () {});
+  if (!Reconhecedor) {
+    document.getElementById("digitar").style.display = "flex";
+    legenda("Este navegador não ouve voz, senhor. Use o Chrome ou digite o comando.");
+    porEstado("esperando");
+    return;
+  }
+  prepararReconhecedor();
+  ligarMedidor();
+  ligarEscuta();
+  falar("Pois não, senhor. Estou ouvindo.", function () {
+    porEstado("esperando"); ligarEscuta();
+  });
+};
+if (!Reconhecedor) mostrar("avisoSemVoz", true);
+canvas.onclick = function () {
+  if (!document.fullscreenElement && document.documentElement.requestFullscreen)
+    document.documentElement.requestFullscreen().catch(function () {});
+};
+porEstado("esperando");
+</script>
+</body>
+</html>
+'''
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode()
@@ -1497,6 +2182,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path in ("/painel", "/painel.html"):
+            # Página pública do painel, sem nenhum segredo dentro:
+            # o token é digitado nela e fica só no navegador do dono.
+            body = PANEL_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/health":
             snap = agents_snapshot()
             return self._send(200, {"ok": True, "agent": "jarvis",
@@ -1534,7 +2231,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if path not in ("/ask", "/cancel-agents", "/voz"):
+        if path not in ("/ask", "/ask-stream", "/cancel-agents", "/voz"):
             return self._send(404, {"error": "not found"})
         if not self._authorized():
             return self._send(401, {"error": "unauthorized"})
@@ -1568,6 +2265,23 @@ class Handler(BaseHTTPRequestHandler):
         text = str(payload.get("text", "")).strip()
         if not text:
             return self._send(400, {"error": "empty text"})
+        if path == "/ask-stream":
+            # NDJSON em fluxo: cada linha sai assim que o pedaço
+            # fecha, pra voz começar na primeira frase.
+            self.send_response(200)
+            self.send_header("Content-Type",
+                             "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                for item in ask_stream(text,
+                                       str(payload.get("context", ""))):
+                    line = json.dumps(item, ensure_ascii=False) + "\n"
+                    self.wfile.write(line.encode("utf-8"))
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         return self._send(200, ask(text, str(payload.get("context", ""))))
 
     def log_message(self, *args):

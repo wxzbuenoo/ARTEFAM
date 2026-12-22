@@ -1,4 +1,4 @@
-# Servidor do agente JARVIS (super IA, v28)
+# Servidor do agente JARVIS (super IA, v29)
 
 O cérebro fora do celular: memória própria, conhecimento da Artefam e da
 rotina do Lucas, ferramentas (tarefas, anotações, orçamento Artefam por
@@ -108,3 +108,15 @@ na mão se algo travar.
 - **Desligar a autoatualização**: `JARVIS_NO_AUTO_UPDATE=1` no ambiente
   ou arquivo vazio `sem-auto-update.txt` ao lado do script (apagar o
   arquivo religa na próxima rodada, sem reiniciar).
+
+## v29 — painel e voz no PC
+
+`GET /painel` serve a página do painel (embutida neste arquivo,
+`painel.html` é a fonte dela): reator ARC tela cheia com luz por
+estado, relógio, status real e conversa por voz no Chrome do
+notebook (Web Speech API pt-BR, sentinela na palavra JARVIS,
+resposta falada pelo `POST /voz`). A página não contém o token:
+ele é digitado uma vez e fica só no navegador; `/ask`, `/voz` e
+`/status` continuam 401 sem token. No pacote Windows,
+`5-ABRIR-PAINEL-JARVIS.bat` abre o painel e
+`6-PAINEL-AO-LIGAR-O-PC.bat` é o opcional de abrir com o Windows.

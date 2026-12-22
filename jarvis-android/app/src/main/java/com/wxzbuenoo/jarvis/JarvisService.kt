@@ -122,7 +122,10 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         const val EXTRA_COMMAND = "command"
         private const val CHANNEL_ID = "jarvis_plantao"
         private const val NOTIF_ID = 1
-        private const val AWAKE_WINDOW_MS = 90_000L
+        // v29 SENTINELA ESTRITO: janela curta de verdade. 90s fazia
+        // conversa do ambiente virar comando ("falando sem eu chamar").
+        private const val AWAKE_WINDOW_MS = 12_000L
+        private const val FOLLOWUP_WINDOW_MS = 8_000L
         private const val MEDIA_CHECK_MS = 700L
         // Espera o som parar de vez antes de voltar a ouvir (troca de
         // anúncio, pausa curta entre vídeos não fazem ele ligar/desligar).
@@ -148,7 +151,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // Sessões mortas seguidas no mesmo motor -> troca o motor.
         private const val DEAD_SESSION_LIMIT = 2
         // v17: janela acordada generosa (fala devagar sem cortar).
-        private const val AWAKE_HARD_EXTRA_MS = 90_000L
+        private const val AWAKE_HARD_EXTRA_MS = 8_000L // teto total ~20s do chamado
         private const val THINKING_CAP_MS = 90_000L
         // Falhas sérias seguidas no mesmo reconhecedor -> troca o motor.
         private const val ENGINE_FAIL_LIMIT = 2
@@ -171,12 +174,15 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     /** v28: não entendeu com ele acordado: pede pra repetir uma
      *  vez (sem repetir o pedido toda hora) e mantém a janela
      *  de conversa aberta — nunca silêncio na cara dele. */
+    @Volatile private var lastWakeAt = 0L
     private fun askRepeatOnce() {
         val now = System.currentTimeMillis()
+        // v29: só pede pra repetir se o chamado foi confirmado há
+        // pouco — falso despertar não vira fala sozinha.
+        if (now - lastWakeAt > 20_000L) return
         if (now - lastRepeatAskedAt < 25_000L) return
         lastRepeatAskedAt = now
-        awakeUntil = now + AWAKE_WINDOW_MS
-        awakeHardCap = maxOf(awakeHardCap, awakeUntil)
+        awakeUntil = minOf(now + FOLLOWUP_WINDOW_MS, awakeHardCap)
         speak("Não entendi, senhor. Repete pra mim?")
     }
     private var awakeUntil = 0L
@@ -216,7 +222,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val full = pendingUtterance.trim()
         pendingUtterance = ""
         if (full.isNotBlank() && !speaking) {
-            JarvisState.lastCommandAt = System.currentTimeMillis()
+            if (JarvisState.lastCommandAt == 0L) {
+                JarvisState.lastCommandAt = System.currentTimeMillis()
+            }
             handleCommand(full)
         }
     }
@@ -232,14 +240,14 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val last = t.substringAfterLast(' ')
         if (last in setOf("e", "pra", "para", "com", "de", "que", "do",
                 "da", "no", "na", "um", "uma", "o", "a", "por", "se")
-        ) return 1_400L
+        ) return 1_100L
         val known = listOf("que horas", "que dia", "bateria", "resumo",
             "revisao completa", "que versao", "qual sua versao",
             "status dos agentes", "quantos agentes", "cancela",
             "liga", "desliga", "lanterna", "orcamento", "cotacao",
             "timer", "lembra", "anota", "clima", "tempo")
-        if (known.any { t.contains(it) }) return 450L
-        return if (t.split(' ').size <= 6) 650L else 900L
+        if (known.any { t.contains(it) }) return 200L
+        return if (t.split(' ').size <= 6) 350L else 600L
     }
     private fun queueUtterance(chunk: String) {
         pendingUtterance = (pendingUtterance + " " + chunk).trim()
@@ -479,7 +487,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             Prefs.setAnnouncedVersionCode(this, curCode)
             main.postDelayed({
                 if (running && !speaking) speak(
-                    "Atualizei pra versão ${Updater.currentVersionName(this)}, senhor."
+                    "Atualizei pra versão ${Updater.currentVersionName(this)}, senhor.",
+                    reason = "evolução automática (autorizada por você)"
                 )
             }, 2_500L)
         }
@@ -734,7 +743,14 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
      * no máximo 2 frases curtas, salvo o que ele pediu longo de
      * propósito (resumo, briefing, comandos, diagnóstico).
      */
-    private fun speak(text: String, long: Boolean = false) {
+    private fun speak(
+        text: String, long: Boolean = false,
+        reason: String = "chamado pelo nome/comando"
+    ) {
+        // v29: registra POR QUE falou, pra revisão completa
+        // diagnosticar qualquer fala sem chamado.
+        JarvisState.lastSpeechReason = reason
+        JarvisState.lastSpeechAt = System.currentTimeMillis()
         val finalText = if (long) text else shortenForSpeech(text)
         speakFinal(finalText)
     }
@@ -841,6 +857,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                     if (index == 0 && JarvisState.lastCommandAt > 0) {
                         JarvisState.lastReplyMs =
                             System.currentTimeMillis() - JarvisState.lastCommandAt
+                        JarvisState.lastFirstWordMs = JarvisState.lastReplyMs
                         JarvisState.lastCommandAt = 0L
                     }
                     spokeAny.set(true)
@@ -852,7 +869,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                         CloudVoice.playBlocking(
                             fetched.file,
                             (16_000L + chunk.length * 180L).coerceAtMost(55_000L),
-                            if (fetched.source.contains("Google")) 0.92f else 1f
+                            1f // v29: Google sem desacelerar (soava robô)
                         )
                     } catch (_: Exception) {
                         if (index < chunks.lastIndex) {
@@ -1005,13 +1022,19 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             if (!speaking) return@post
             speaking = false
             ownAudioGraceUntil = System.currentTimeMillis() + OWN_AUDIO_GRACE_MS
-            // v28: depois de responder, a conversa continua aberta
-            // (janela renovada) — ele pode emendar outra pergunta
-            // sem chamar de novo e sem a janela fechar na cara dele.
+            // v29 SENTINELA ESTRITO: depois de responder a um
+            // chamado, só 8s pra emendar outra pergunta; depois
+            // disso, só pelo nome. Aviso autorizado (timer,
+            // notificação) NÃO abre janela de conversa.
             val nowMs = System.currentTimeMillis()
-            if (nowMs <= awakeUntil || awakeUntil > 0) {
-                awakeHardCap = maxOf(awakeHardCap, nowMs + AWAKE_WINDOW_MS)
-                awakeUntil = minOf(nowMs + AWAKE_WINDOW_MS, awakeHardCap)
+            if (JarvisState.lastSpeechReason.startsWith("chamado") &&
+                nowMs - lastWakeAt < 120_000L
+            ) {
+                awakeUntil = nowMs + FOLLOWUP_WINDOW_MS
+                awakeHardCap = awakeUntil
+            } else if (nowMs > awakeUntil) {
+                awakeUntil = 0L
+                awakeHardCap = 0L
             }
             updateMode()
             if (running) restartListening(250)
@@ -1229,12 +1252,15 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             // ("fica quieto"). Agora o resultado sai ~1,3–2s depois
             // que ele para, e a junção de fragmentos (queueUtterance)
             // protege a pausa no meio da frase sem segurar tudo.
+            // v29 MIC+VELOCIDADE: resultado sai ~0,9-1,4s depois que
+            // ele para de falar (era 1,3-2s); a junção de fragmentos
+            // e os parciais protegem a pausa no meio da frase.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 2000L else 2500L)
+                if (awakeNow) 1400L else 2000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                if (awakeNow) 1300L else 1600L)
+                if (awakeNow) 900L else 1300L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                if (awakeNow) 3000L else 4000L)
+                if (awakeNow) 2000L else 3000L)
         }
         beepGuard()
         try {
@@ -1404,7 +1430,16 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val own = normalize(ownSpeechText)
         if (own.isBlank()) return false
         val h = normalize(heard)
-        return h.isNotBlank() && own.contains(h)
+        if (h.isBlank()) return false
+        if (own.contains(h)) return true
+        // v29: sobreposição de palavras — o reconhecedor ouve a
+        // própria voz picotada e fora de ordem; 60%+ das palavras
+        // ouvidas dentro da fala dele = eco, não comando.
+        val ownWords = own.split(' ').toSet()
+        val heardWords = h.split(' ').filter { it.length > 2 }
+        if (heardWords.size < 2) return false
+        val hits = heardWords.count { it in ownWords }
+        return hits.toFloat() / heardWords.size >= 0.6f
     }
 
     /**
@@ -1445,14 +1480,15 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     /** Só falar se a tarefa não foi cancelada pelo chamado. */
     private fun speakIfCurrent(
-        gen: Int, agentId: Int, text: String, long: Boolean = false
+        gen: Int, agentId: Int, text: String, long: Boolean = false,
+        reason: String = "chamado pelo nome/comando"
     ) {
         if (gen != taskGen.get()) {
             JarvisState.finishAgent(agentId, "cancelada")
             return
         }
         JarvisState.finishAgent(agentId, "concluída")
-        speak(text, long)
+        speak(text, long, reason)
     }
 
     /**
@@ -1546,7 +1582,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
         speak(
             if (who != null) "Mensagem de $who no $app, senhor.$extra"
-            else "Chegou notificação no $app, senhor.$extra"
+            else "Chegou notificação no $app, senhor.$extra",
+            reason = "notificação instantânea (ligada por você)"
         )
     }
 
@@ -1817,10 +1854,34 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         }
     }
 
+    // v29 velocidade: comando conhecido completo no parcial estável
+    // executa sem esperar o silêncio final; o resultado final igual
+    // é descartado pra não executar duas vezes.
+    @Volatile private var fastPathText = ""
+    @Volatile private var fastPathAt = 0L
+    private var pendingFastText = ""
+    private val fastPathRunnable = Runnable {
+        val cmd = pendingFastText
+        pendingFastText = ""
+        if (cmd.isBlank() || speaking || thinking) return@Runnable
+        fastPathText = cmd
+        fastPathAt = System.currentTimeMillis()
+        if (JarvisState.lastCommandAt == 0L) {
+            JarvisState.lastCommandAt = fastPathAt
+        }
+        JarvisState.lastHeard = cmd
+        JarvisState.addLog("Você: $cmd")
+        queueUtterance(cmd)
+    }
+    private val fastPathCommands = setOf(
+        "que horas sao", "que horas", "que dia e hoje", "revisao completa",
+        "que versao voce esta", "status dos agentes", "quantos agentes",
+        "liga a lanterna", "desliga a lanterna", "quanto ta a bateria",
+        "como ta a bateria", "bateria", "resumo do dia", "resumo da manha"
+    )
+
     override fun onPartialResults(partialResults: Bundle?) {
         lastRecognizerEventAt = System.currentTimeMillis()
-        // v27: com outro app tocando, parcial só serve pra acordar
-        // pelo nome; o resto é descartado pelo sentinela abaixo.
         if (speaking || thinking) {
             val texts = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -1834,34 +1895,39 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             .orEmpty()
         val now = System.currentTimeMillis()
-        // Acorda já no resultado parcial, sem esperar a frase terminar —
-        // assim o comando falado logo após o nome não se perde.
-        if (texts.any { containsWakeWord(it) }) {
-            if (now > awakeUntil) {
-                awakeHardCap = now + AWAKE_WINDOW_MS + AWAKE_HARD_EXTRA_MS
-                JarvisState.hearing = true
-            }
-            awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
-            updateMode()
-        } else if (now <= awakeUntil && texts.any { it.isNotBlank() }) {
-            // Falando ainda: renova sem passar do teto — o ambiente não
-            // mantém ele acordado (e reiniciando/apitando) para sempre.
+        val awake = now <= awakeUntil
+        val wakePartial = texts.any { containsWakeWord(it) && !isOwnEcho(it) }
+        // v29 SENTINELA ESTRITO: parcial com o nome só ACENDE o
+        // painel; quem abre a janela é o resultado final com o
+        // nome confirmado. Parcial nunca renova janela fechada.
+        if (wakePartial) JarvisState.hearing = true
+        if (awake && texts.any { it.isNotBlank() && !isOwnEcho(it) }) {
             awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
         }
-        // Sentinela estrito: antes do chamado, o texto parcial é
-        // descartado na hora — não vai para o painel, registro ou cérebro.
-        if (now <= awakeUntil) {
+        if (awake || wakePartial) {
             JarvisState.partialHeard =
                 texts.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-            // v26: parcial novo = ele continua falando; adia a
-            // resposta em vez de cortar no meio da frase.
             if (pendingUtterance.isNotBlank() &&
                 texts.any { it.isNotBlank() && !containsWakeWord(it) }
             ) {
                 main.removeCallbacks(utteranceFlush)
-                main.postDelayed(utteranceFlush, 900L)
+                main.postDelayed(utteranceFlush, 700L)
+            }
+            // Fast-path: comando conhecido completo e estável.
+            val candidate = texts.map { stripWakeWord(it) }
+                .firstOrNull { it in fastPathCommands }
+            if (candidate != null && (awake || wakePartial)) {
+                if (candidate != pendingFastText) {
+                    pendingFastText = candidate
+                    main.removeCallbacks(fastPathRunnable)
+                    main.postDelayed(fastPathRunnable, 400L)
+                }
+            } else if (pendingFastText.isNotBlank()) {
+                pendingFastText = ""
+                main.removeCallbacks(fastPathRunnable)
             }
         } else {
+            // Sentinela: conversa do ambiente é descartada na hora.
             JarvisState.partialHeard = ""
             JarvisState.hearing = false
         }
@@ -1956,10 +2022,12 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     // v28: variantes de longe/ruído que o reconhecedor devolve
     // pro nome dele (djavis, jarbis, garvis, já vis...). Sem
     // palavra comum da casa pra não disparar com TV/conversa.
+    // v29 SENTINELA ESTRITO: só variantes próximas do nome. Os
+    // prefixos abertos (jarv\\w*, charv\\w*, javis\\w*) disparavam
+    // com TV/conversa ("falando sem eu chamar").
     private val wakeRegex = Regex(
-        "\\b(jarv\\w*|charv\\w*|javis\\w*|jarbi\\w*|djavis\\w*|" +
-            "jervis|jarves|jarviz|charviz|javes|jarbis|garvis|jarvins|" +
-            "jar vis|ja vis|jar ves|char vis|dja vis)\\b"
+        "\\b(jarvis|jarviss|jarviz|jarves|jervis|djavis|jarbis|" +
+            "garvis|jarvins|jar vis|dja vis)\\b"
     )
 
     private fun containsWakeWord(text: String): Boolean =
@@ -1971,9 +2039,12 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     private fun handleHeard(heard: String) {
         val now = System.currentTimeMillis()
+        // v29: eco da própria voz nunca vira comando.
+        if (isOwnEcho(heard)) return
         val called = containsWakeWord(heard)
         val awake = now <= awakeUntil
         if (!called && !awake) return // sentinela: ignora conversa alheia
+        if (called) lastWakeAt = now
         // v18 calibração "só minha voz": guarda a confiança de 3
         // chamados do Lucas e ajusta a sensibilidade a partir dela.
         if (calibratingVoice && called) {
@@ -2001,11 +2072,18 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             return
         }
 
+        val command = stripWakeWord(heard)
+        // Fast-path já executou este comando pelo parcial.
+        if (command == fastPathText && now - fastPathAt < 4_000L) return
         JarvisState.lastHeard = heard
         JarvisState.addLog("Você: $heard")
-        val command = stripWakeWord(heard)
-        if (called) awakeHardCap = now + AWAKE_WINDOW_MS + AWAKE_HARD_EXTRA_MS
-        awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
+        if (JarvisState.lastCommandAt == 0L) JarvisState.lastCommandAt = now
+        if (called) {
+            awakeHardCap = now + AWAKE_WINDOW_MS + AWAKE_HARD_EXTRA_MS
+            awakeUntil = now + AWAKE_WINDOW_MS
+        } else {
+            awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
+        }
         updateMode()
 
         if (command.isBlank()) {
@@ -2103,8 +2181,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         // Atalho aprendido vira o comando de verdade.
         command = Evolution.aliasAction(this, command) ?: command
         val now = System.currentTimeMillis()
-        if (now > awakeUntil) awakeHardCap = now + AWAKE_WINDOW_MS + AWAKE_HARD_EXTRA_MS
-        awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
+        if (now <= awakeUntil) {
+            awakeUntil = minOf(now + AWAKE_WINDOW_MS, awakeHardCap)
+        }
         // v27: agentes em paralelo, revisão completa e palmas.
         if (command.contains("cancela") && command.contains("agentes")) {
             cancelWorkAgents()
@@ -2498,6 +2577,23 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                             "Pedido com várias partes roda em paralelo."
                 )
             }
+            command.contains("painel do pc") || command.contains("painel no pc") ||
+            command.contains("abre o painel") || command.contains("abrir o painel") -> {
+                // v29: abre o painel do notebook (reator + voz no PC).
+                // No PC, arquivo 5; aqui, o mesmo painel no navegador.
+                if (!AgentServer.configured(this)) {
+                    speak("Servidor ainda não conectado, senhor. No notebook, rode o arquivo 5, abrir painel JARVIS.")
+                } else {
+                    try {
+                        val url = Prefs.serverUrl(this).trimEnd('/') + "/painel"
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        speak("Painel aberto, senhor. No PC é o arquivo 5.")
+                    } catch (_: Exception) {
+                        speak("Não consegui abrir o painel, senhor. No notebook, rode o arquivo 5.")
+                    }
+                }
+            }
             command.contains("servidor") -> {
                 // v21: status do servidor do agente, curto e honesto.
                 if (!AgentServer.configured(this)) {
@@ -2755,7 +2851,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             val serverPart = when {
                 !AgentServer.configured(this) ->
                     "servidor ainda não conectado, cérebro na nuvem ativo"
-                AgentServer.health(this) -> "servidor do notebook online"
+                AgentServer.health(this) -> "servidor do notebook online, painel e voz no PC pelo arquivo 5"
                 else -> "servidor não respondeu, cérebro na nuvem assumiu"
             }
             val micPart = when {
@@ -2801,12 +2897,19 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 else ->
                     "reconhecedor ${JarvisState.micEngine}, última captação faz mais de cinco minutos"
             }
-            val speedPart = if (JarvisState.lastReplyMs > 0)
+            val speedPart = if (JarvisState.lastFirstWordMs > 0)
+                "primeira palavra da última resposta em " +
+                    "${"%.1f".format(JarvisState.lastFirstWordMs / 1000.0)} segundos; "
+            else if (JarvisState.lastReplyMs > 0)
                 "última resposta em ${"%.1f".format(JarvisState.lastReplyMs / 1000.0)} segundos; "
             else ""
+            val reasonPart = "última fala porque: " +
+                JarvisState.lastSpeechReason + "; sentinela estrito, " +
+                "só falo chamado pelo nome ou aviso autorizado; " +
+                "proativo " + (if (Prefs.proactive(this)) "ligado" else "desligado")
             speak(
                 "Revisão completa da versão ${installedVersion()}, senhor: $serverPart; $voicePart; " +
-                    "$micPart; $capturePart; $listenPart; ${speedPart}$agentsPart; $vivoPart; $clapPart; $evolutionPart. " +
+                    "$micPart; $capturePart; $listenPart; ${speedPart}$reasonPart; $agentsPart; $vivoPart; $clapPart; $evolutionPart. " +
                     "Agenda e e-mail ainda não conectados, falta conectar. $whatsPart.",
                 long = true
             )
@@ -3193,9 +3296,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 "A voz natural fica sempre ativa. Ligando o motor de voz…"
             return
         }
-        tts?.setPitch(0.90f)
+        tts?.setPitch(0.96f) // v29: quase natural
         // v15: bem mais lento e natural — o Lucas achou rápido demais.
-        tts?.setSpeechRate(0.88f)
+        tts?.setSpeechRate(0.94f)
         pickJarvisVoice()
     }
 
@@ -3277,7 +3380,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
     /** Quebra a resposta em frases para falar com pausas naturais (v9). */
     private fun splitForSpeech(text: String): List<String> {
         val clean = text.trim().replace(Regex("\\s+"), " ")
-        if (clean.length <= 70) return listOf(clean)
+        if (clean.length <= 110) return listOf(clean) // v29: menos junções
         val sentences = clean.split(Regex("(?<=[.!?…])\\s+"))
             .map { it.trim() }.filter { it.isNotBlank() }
         if (sentences.size <= 1) return listOf(clean)
@@ -3286,7 +3389,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         var current = ""
         for (sentence in sentences) {
             current = if (current.isBlank()) sentence else "$current $sentence"
-            if (current.length >= 45) {
+            if (current.length >= 70) {
                 chunks.add(current)
                 current = ""
             }
@@ -3297,10 +3400,10 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
 
     /** Pausa depois de cada frase: respiro de gente, não de robô (v9). */
     private fun pauseAfter(chunk: String): Long = when {
-        chunk.endsWith("?") -> 750L
-        chunk.endsWith("!") -> 650L
-        chunk.endsWith("…") || chunk.endsWith("...") -> 850L
-        else -> 550L
+        // v29: pausas de gente (550-850ms soava robô pausando).
+        chunk.endsWith("?") || chunk.endsWith("!") -> 450L
+        chunk.endsWith("…") || chunk.endsWith("...") -> 550L
+        else -> 320L
     }
 
     /**
@@ -3406,7 +3509,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         val runnable = Runnable {
             timerRunnables.remove(label)
             JarvisState.removeProtocol(label)
-            if (running) speak("Senhor, tarefa agora: ${task.text}.")
+            if (running) speak("Senhor, tarefa agora: ${task.text}.", reason = "lembrete de tarefa que você pediu")
         }
         timerRunnables[label]?.let { main.removeCallbacks(it) }
         timerRunnables[label] = runnable
@@ -3423,7 +3526,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 timerRunnables.remove(earlyLabel)
                 JarvisState.removeProtocol(earlyLabel)
                 if (running && Prefs.proactive(this)) {
-                    speak("Senhor, em 30 minutos: ${task.text}.")
+                    speak("Senhor, em 30 minutos: ${task.text}.", reason = "lembrete antecipado (proativo ligado por você)")
                 }
             }
             timerRunnables[earlyLabel] = early
@@ -3484,7 +3587,8 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                             SimpleDateFormat("HH:mm", Locale("pt", "BR"))
                                 .format(Date(task.dueAt)) +
                             ": ${task.text}. Já deixei lembrete 30 minutos " +
-                            "antes. Quer que eu ative um alarme também?"
+                            "antes. Quer que eu ative um alarme também?",
+                        reason = "proativo (ligado por você)"
                     )
                     return
                 }
@@ -3494,7 +3598,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
                 val key = "vencida-${task.id}-$day"
                 if (key !in notified) {
                     Prefs.markProactiveNotified(this, key)
-                    speak("Senhor, tarefa vencendo: ${task.text}. Quer concluir ou remarcar?")
+                    speak("Senhor, tarefa vencendo: ${task.text}. Quer concluir ou remarcar?", reason = "proativo (ligado por você)")
                     return
                 }
             }
@@ -3504,7 +3608,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         if (level in 1..20) {
             if ("bateria-baixa" !in notified) {
                 Prefs.markProactiveNotified(this, "bateria-baixa")
-                speak("Senhor, bateria em $level%. Melhor colocar para carregar.")
+                speak("Senhor, bateria em $level%. Melhor colocar para carregar.", reason = "proativo (ligado por você)")
                 return
             }
         } else if (level > 30) {
@@ -3517,13 +3621,13 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             val key = "gi-parado-${stale.id}-$day"
             if (key !in notified) {
                 Prefs.markProactiveNotified(this, key)
-                speak("Senhor, tem pedido pra Gi parado: ${stale.text}. Diga envia pra Gi quando quiser.")
+                speak("Senhor, tem pedido pra Gi parado: ${stale.text}. Diga envia pra Gi quando quiser.", reason = "proativo (ligado por você)")
             }
             return
         }
         // v25 autoevolução: sugestão pelo hábito aprendido, no
         // máximo uma por dia por categoria. Só sugere, não executa.
-        Evolution.habitSuggestion(this)?.let { speak(it) }
+        Evolution.habitSuggestion(this)?.let { speak(it, reason = "proativo (ligado por você)") }
     }
 
     private fun cancelTaskReminder(task: GiFunctions.Task) {
@@ -3559,7 +3663,7 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             if (Prefs.updateAvailableCode(this) > Updater.currentVersionCode(this)) {
                 parts.add("Tem atualização nova do JARVIS.")
             }
-            speakIfCurrent(gen, agentId, parts.joinToString(" "), long = true)
+            speakIfCurrent(gen, agentId, parts.joinToString(" "), long = true, reason = "resumo da manhã (ligado por você)")
         }
     }
 
@@ -4317,7 +4421,9 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             if (running) {
                 speak(
                     if (isReminder) "Senhor, lembrete: $reminderText."
-                    else "Senhor, o timer de $label acabou."
+                    else "Senhor, o timer de $label acabou.",
+                    reason = if (isReminder) "lembrete que você pediu"
+                        else "timer que você pediu"
                 )
             }
         }
@@ -4442,6 +4548,158 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
         return false
     }
 
+    /**
+     * v29 STREAMING DE FALA: pedaços da resposta chegam do cérebro
+     * em fluxo e são falados em ordem; a primeira frase começa
+     * enquanto o resto ainda gera, e a próxima é pré-buscada
+     * enquanto a atual toca. Interromper pelo nome mata a fila.
+     */
+    private inner class StreamSpeech(private val taskGenAtStart: Int) {
+        private val queue = java.util.concurrent.LinkedBlockingQueue<String>()
+        @Volatile private var started = false
+        @Volatile private var gen = -1
+        private val spokenText = StringBuilder()
+
+        fun add(chunk: String) {
+            if (taskGenAtStart != taskGen.get()) return
+            val clean = chunk.trim()
+            if (clean.isBlank()) return
+            synchronized(spokenText) {
+                if (spokenText.isNotEmpty()) spokenText.append(" ")
+                spokenText.append(clean)
+                ownSpeechText = spokenText.toString()
+                JarvisState.lastReply = spokenText.toString()
+            }
+            queue.put(clean)
+            if (!started) {
+                started = true
+                start()
+            }
+        }
+
+        fun finish() {
+            if (started) queue.put("")
+        }
+
+        private fun start() {
+            JarvisState.lastSpeechReason = "chamado pelo nome/comando"
+            JarvisState.lastSpeechAt = System.currentTimeMillis()
+            val selected = Prefs.selectedVoice(this@JarvisService)
+            main.post {
+                gen = speechGen.incrementAndGet()
+                speaking = true
+                speakingSince = System.currentTimeMillis()
+                thinking = false
+                ownAudioGraceUntil =
+                    System.currentTimeMillis() + OWN_AUDIO_GRACE_MS
+                JarvisState.mode = "FALANDO"
+                JarvisState.voiceName = CloudVoice.labelFor(selected)
+                JarvisState.voiceSource = "buscando Antônio neural..."
+                updateListenStatus()
+                bargeErrors = 0
+                startBargeInListening()
+            }
+            Thread {
+                // Espera a geração ser registrada na thread principal.
+                var waited = 0
+                while (gen < 0 && waited < 200) {
+                    Thread.sleep(5); waited++
+                }
+                val myGen = gen
+                var first = true
+                var pendingFetch:
+                    java.util.concurrent.FutureTask<CloudVoice.Fetched?>? = null
+                var pendingChunk: String? = null
+                while (true) {
+                    if (myGen != speechGen.get() ||
+                        taskGenAtStart != taskGen.get()
+                    ) return@Thread
+                    val chunk: String
+                    val fetched: CloudVoice.Fetched?
+                    if (pendingChunk != null) {
+                        chunk = pendingChunk!!
+                        fetched = try { pendingFetch?.get() }
+                            catch (_: Exception) { null }
+                        pendingChunk = null; pendingFetch = null
+                    } else {
+                        chunk = queue.take()
+                        if (chunk.isEmpty()) break
+                        fetched = if (selected.startsWith("device:")) null
+                            else try {
+                                CloudVoice.fetchWithSource(
+                                    this@JarvisService, selected, chunk)
+                            } catch (_: Exception) { null }
+                    }
+                    if (chunk.isEmpty()) break
+                    if (myGen != speechGen.get()) return@Thread
+                    // Pré-busca o próximo pedaço já na fila.
+                    val next = queue.poll()
+                    if (next != null && next.isNotEmpty() &&
+                        !selected.startsWith("device:")
+                    ) {
+                        pendingChunk = next
+                        pendingFetch =
+                            java.util.concurrent.FutureTask<CloudVoice.Fetched?> {
+                                try {
+                                    CloudVoice.fetchWithSource(
+                                        this@JarvisService, selected, next)
+                                } catch (_: Exception) { null }
+                            }
+                        Thread(pendingFetch).apply { isDaemon = true; start() }
+                    } else if (next != null && next.isEmpty()) {
+                        pendingChunk = ""
+                    }
+                    if (first && JarvisState.lastCommandAt > 0) {
+                        JarvisState.lastFirstWordMs =
+                            System.currentTimeMillis() - JarvisState.lastCommandAt
+                        JarvisState.lastReplyMs = JarvisState.lastFirstWordMs
+                        JarvisState.lastCommandAt = 0L
+                    }
+                    first = false
+                    if (fetched != null) {
+                        JarvisState.voiceSource = fetched.source
+                        try {
+                            CloudVoice.playBlocking(
+                                fetched.file,
+                                (16_000L + chunk.length * 180L)
+                                    .coerceAtMost(55_000L),
+                                1f
+                            )
+                        } catch (_: Exception) { }
+                    } else {
+                        JarvisState.voiceSource =
+                            "aparelho — nuvem falhou" +
+                                if (CloudVoice.lastError.isNotBlank())
+                                    " (${CloudVoice.lastError})" else ""
+                        speakDeviceBlocking(chunk)
+                    }
+                    if (pendingChunk == "") break
+                }
+                if (myGen != speechGen.get()) return@Thread
+                main.post {
+                    if (myGen != speechGen.get()) return@post
+                    pendingUtterances = 1
+                    onSpeechFinished("jarvis-$myGen-cloud")
+                }
+            }.apply { isDaemon = true; start() }
+        }
+
+        private fun speakDeviceBlocking(chunk: String) {
+            if (!ttsReady) return
+            main.post { applyJarvisVoice() }
+            val params = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM,
+                    AudioManager.STREAM_MUSIC)
+            }
+            tts?.speak(chunk, TextToSpeech.QUEUE_ADD, params,
+                "jarvis-stream-${System.nanoTime()}")
+            var waited = 0
+            while (tts?.isSpeaking == true && waited < 60_000) {
+                Thread.sleep(80); waited += 80
+            }
+        }
+    }
+
     private fun askBrain(question: String) {
         val gen = taskGen.get()
         val agentId = JarvisState.startAgent("Agente Voz: cérebro próprio: ${question.take(40)}")
@@ -4466,11 +4724,22 @@ class JarvisService : Service(), RecognitionListener, TextToSpeech.OnInitListene
             val longAnswer = listOf(
                 "explica", "explique", "resumo", "resuma", "detalha", "lista"
             ).any { question.contains(it) }
-            val answer = Brain.ask(
+            // v29: cérebro em fluxo — a voz começa na primeira
+            // frase enquanto o resto gera (resposta imediata).
+            var stream: StreamSpeech? = null
+            val answer = Brain.askStream(
                 question, Prefs.facts(this), ctxParts.joinToString(". "),
                 longAnswer, appContext = this
-            )
-            if (answer != null) {
+            ) { chunk ->
+                if (stream == null) stream = StreamSpeech(gen)
+                stream?.add(chunk)
+            }
+            if (stream != null) {
+                stream?.finish()
+                JarvisState.brainStatus = "online"
+                JarvisState.finishAgent(agentId, "concluída")
+                if (foregroundAgentId == agentId) foregroundAgentId = 0
+            } else if (answer != null) {
                 JarvisState.brainStatus = "online"
                 speakIfCurrent(gen, agentId, answer)
             } else {

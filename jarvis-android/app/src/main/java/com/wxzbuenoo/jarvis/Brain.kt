@@ -220,6 +220,229 @@ object Brain {
         return null
     }
 
+    /**
+     * v29 STREAMING: recebe o texto em fluxo e solta pedaços
+     * faláveis assim que fecham (frase completa, ou cláusula longa
+     * com vírgula), pra voz começar na primeira frase enquanto o
+     * resto ainda gera. Respeita o teto de frases da resposta.
+     */
+    class ChunkEmitter(
+        private val maxSentences: Int,
+        private val onChunk: (String) -> Unit
+    ) {
+        private val buffer = StringBuilder()
+        private var sentencesDone = 0
+        var emittedAny = false
+            private set
+        val full = StringBuilder()
+
+        fun feed(delta: String) {
+            if (delta.isEmpty() || sentencesDone >= maxSentences) return
+            buffer.append(delta)
+            drain(final = false)
+        }
+
+        fun finish() {
+            if (sentencesDone < maxSentences) drain(final = true)
+        }
+
+        private fun emit(chunk: String) {
+            val clean = chunk.replace(Regex("\\s+"), " ").trim()
+            if (clean.isBlank()) return
+            emittedAny = true
+            if (full.isNotEmpty()) full.append(" ")
+            full.append(clean)
+            onChunk(clean)
+        }
+
+        private fun drain(final: Boolean) {
+            while (sentencesDone < maxSentences) {
+                val text = buffer.toString()
+                // Frase fechada (. ! ?) com tamanho mínimo.
+                var cut = -1
+                var sentenceEnd = false
+                for (i in text.indices) {
+                    val c = text[i]
+                    if ((c == '.' || c == '!' || c == '?') &&
+                        i + 1 >= 18 &&
+                        (i == text.lastIndex || text[i + 1] == ' ')
+                    ) { cut = i + 1; sentenceEnd = true; break }
+                    if ((c == ',' || c == ';' || c == ':') && i + 1 >= 42) {
+                        cut = i + 1; break
+                    }
+                }
+                if (cut < 0 && text.length >= 95) {
+                    val space = text.lastIndexOf(' ', 95)
+                    if (space >= 40) cut = space
+                }
+                if (cut < 0) {
+                    if (final && text.isNotBlank()) {
+                        emit(text); buffer.setLength(0); sentencesDone++
+                    }
+                    return
+                }
+                // Não solta cláusula se o resto ainda pode virar a
+                // mesma frase curta — só com fluxo de verdade.
+                if (!sentenceEnd && !final && text.length - cut < 12) return
+                emit(text.substring(0, cut))
+                buffer.delete(0, cut)
+                if (sentenceEnd) sentencesDone++
+            }
+        }
+    }
+
+    /**
+     * v29 STREAMING de verdade: cérebro em fluxo, voz começa na
+     * primeira frase. Servidor do notebook primeiro (NDJSON),
+     * nuvem direta depois (SSE do Kilo). Se nada fluir, cai no
+     * ask() normal. Devolve a resposta completa (ou o parcial já
+     * falado); onChunk só é chamado com pedaço falável.
+     */
+    fun askStream(
+        question: String,
+        facts: List<String> = emptyList(),
+        context: String = "",
+        longAnswer: Boolean = false,
+        appContext: android.content.Context? = null,
+        onChunk: (String) -> Unit
+    ): String? {
+        if (cacheable(question)) {
+            synchronized(lock) {
+                val hit = answerCache[question.trim().lowercase()]
+                if (hit != null &&
+                    System.currentTimeMillis() - hit.first < 600_000L
+                ) return hit.second
+            }
+        }
+        val emitter = ChunkEmitter(if (longAnswer) 3 else 1, onChunk)
+        var answer: String? = null
+        if (appContext != null && !AgentServer.recentlyFailed() &&
+            AgentServer.configured(appContext)
+        ) {
+            answer = AgentServer.askStream(appContext, question, context) { chunk ->
+                emitter.feed(chunk + " ")
+            }
+            if (answer != null) emitter.finish()
+        }
+        if (answer == null && !emitter.emittedAny) {
+            val now = System.currentTimeMillis()
+            val ordered = synchronized(lock) {
+                MODELS.sortedByDescending { it.id == lastModel }
+                    .filter { now - (failedAt[it.id] ?: 0L) > 60_000L }
+                    .ifEmpty { MODELS }
+            }
+            for (model in ordered.take(2)) {
+                val streamed = tryModelStream(model, question, facts, context) { delta ->
+                    emitter.feed(delta)
+                }
+                if (streamed != null) {
+                    emitter.finish()
+                    answer = emitter.full.toString().ifBlank { shorten(streamed, longAnswer) }
+                    synchronized(lock) { lastModel = model.id }
+                    break
+                }
+                if (emitter.emittedAny) {
+                    emitter.finish()
+                    answer = emitter.full.toString()
+                    break
+                }
+                synchronized(lock) { failedAt[model.id] = System.currentTimeMillis() }
+            }
+        }
+        if (answer == null && !emitter.emittedAny) {
+            // Nada fluiu: caminho normal (corrida de modelos).
+            return ask(question, facts, context, longAnswer, appContext)
+        }
+        val spoken = answer?.let { shorten(it, longAnswer) }
+            ?.takeIf { it.isNotBlank() } ?: emitter.full.toString()
+        if (spoken.isBlank()) return null
+        synchronized(lock) {
+            history.add("user" to question)
+            history.add("assistant" to spoken)
+            while (history.size > 6) history.removeAt(0)
+            if (cacheable(question)) answerCache[
+                question.trim().lowercase()] =
+                System.currentTimeMillis() to spoken
+        }
+        return spoken
+    }
+
+    /** Um modelo em fluxo (SSE). Null se nada chegou. */
+    private fun tryModelStream(
+        model: ModelCfg, question: String,
+        facts: List<String>, context: String,
+        onDelta: (String) -> Unit
+    ): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            var system = SYSTEM_PROMPT
+            if (facts.isNotEmpty()) system += " Fatos para lembrar: " +
+                facts.joinToString("; ") + "."
+            if (context.isNotBlank()) system += " Contexto: $context"
+            val messages = JSONArray()
+            messages.put(JSONObject().put("role", "system").put("content", system))
+            val historyCopy = synchronized(lock) { history.toList() }
+            for ((role, content) in historyCopy) {
+                messages.put(JSONObject().put("role", role).put("content", content))
+            }
+            messages.put(JSONObject().put("role", "user").put("content", question))
+            val body = JSONObject()
+                .put("model", model.id)
+                .put("messages", messages)
+                .put("max_tokens", 180)
+                .put("stream", true)
+            model.extra?.let { extra ->
+                val keys = extra.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    body.put(k, extra.opt(k))
+                }
+            }
+            conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 4_000
+                readTimeout = 6_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "text/event-stream")
+            }
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) return null
+            val full = StringBuilder()
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data == "[DONE]") break
+                    val delta = try {
+                        JSONObject(data).optJSONArray("choices")
+                            ?.optJSONObject(0)?.optJSONObject("delta")
+                            ?.opt("content")
+                    } catch (_: Exception) { null }
+                    val text = when (delta) {
+                        is String -> delta
+                        is JSONArray -> {
+                            val sb = StringBuilder()
+                            for (i in 0 until delta.length()) {
+                                sb.append(delta.optJSONObject(i)?.optString("text").orEmpty())
+                            }
+                            sb.toString()
+                        }
+                        else -> ""
+                    }
+                    if (text.isNotEmpty()) {
+                        full.append(text)
+                        onDelta(text)
+                    }
+                }
+            }
+            full.toString().trim().takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** Corta para 1 frase curta; explicação pedida pode ter até 3. */
     private fun shorten(text: String, longAnswer: Boolean): String {
         val clean = text.replace(Regex("\\s+"), " ").trim()

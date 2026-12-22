@@ -9,9 +9,19 @@ export JAVA_HOME="${JAVA_HOME:-$HOME/jdk17}"
 export PATH="$JAVA_HOME/bin:$PATH"
 BT="$HOME/android-sdk/build-tools/35.0.0"
 ANDROID_JAR="$HOME/android-sdk/platforms/android-35/android.jar"
-OUT="${1:-jarvis-v28.apk}"
+OUT="${1:-jarvis-v29.apk}"
 WORK="$(mktemp -d /tmp/jarvis-build-XXXXXX)"
 echo "build em $WORK -> $OUT"
+
+
+# v29: manifest e gradle têm que concordar na versão, senão o APK
+# sai com número velho e a autoevolução não instala (armadilha v29).
+MANIFEST_CODE=$(grep -o 'android:versionCode="[0-9]*"' app/src/main/AndroidManifest.xml | grep -o '[0-9]*')
+GRADLE_CODE=$(grep -o 'versionCode = [0-9]*' app/build.gradle.kts | grep -o '[0-9]*')
+if [ "$MANIFEST_CODE" != "$GRADLE_CODE" ]; then
+  echo "ERRO: versionCode manifest=$MANIFEST_CODE gradle=$GRADLE_CODE" >&2; exit 1
+fi
+echo "versão $MANIFEST_CODE conferida (manifest = gradle)"
 
 # Manifest com package (o do projeto usa namespace do Gradle)
 sed 's|<manifest xmlns:android=|<manifest package="com.wxzbuenoo.jarvis" xmlns:android=|' \
