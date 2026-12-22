@@ -50,6 +50,11 @@ copy /y "%SRC%jarvis_ouvinte.py" "%DEST%\jarvis_ouvinte.py" >nul
 copy /y "%SRC%iniciar-ouvinte.bat" "%DEST%\iniciar-ouvinte.bat" >nul
 copy /y "%SRC%iniciar-ouvinte-oculto.vbs" "%DEST%\iniciar-ouvinte-oculto.vbs" >nul
 copy /y "%SRC%7-LIGAR-OUVINTE-PC.bat" "%DEST%\7-LIGAR-OUVINTE-PC.bat" >nul
+copy /y "%SRC%8-COLOCAR-JARVIS-NA-TELA.bat" "%DEST%\8-COLOCAR-JARVIS-NA-TELA.bat" >nul
+copy /y "%SRC%abrir-jarvis.ps1" "%DEST%\abrir-jarvis.ps1" >nul
+copy /y "%SRC%criar-atalhos-jarvis.ps1" "%DEST%\criar-atalhos-jarvis.ps1" >nul
+copy /y "%SRC%jarvis-icone.ico" "%DEST%\jarvis-icone.ico" >nul
+copy /y "%SRC%jarvis-icone.ico.b64" "%DEST%\jarvis-icone.ico.b64" >nul
 rem Guarda o caminho absoluto do Python real: o inicio automatico
 rem usa ele direto, sem depender de PATH nem do atalho da Store.
 powershell -NoProfile -Command "Set-Content -LiteralPath (Join-Path $env:DEST 'python-caminho.txt') -Value $env:PYEXE -Encoding ascii"
@@ -79,6 +84,8 @@ echo === 4/6 Inicio automatico com o Windows ===
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'JARVIS Servidor.lnk')); $s.TargetPath=(Join-Path $env:DEST 'iniciar-oculto.vbs'); $s.WorkingDirectory=$env:DEST; $s.Save()"
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'JARVIS Ouvinte.lnk')); $s.TargetPath=(Join-Path $env:DEST 'iniciar-ouvinte-oculto.vbs'); $s.WorkingDirectory=$env:DEST; $s.Save()"
 echo Ele liga sozinho quando voce entra no Windows.
+rem Icone JARVIS na Area de Trabalho e no Menu Iniciar (app no PC).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC%criar-atalhos-jarvis.ps1" -PacoteDir "%SRC%" -Destino "%DEST%"
 
 echo.
 echo === 5/6 Tailscale (acesso seguro do celular) ===

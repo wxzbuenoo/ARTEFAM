@@ -27,6 +27,22 @@ function Versao-Rodando {
   } catch { return -1 }
 }
 
+function Garantir-Icone {
+  # Icone JARVIS na Area de Trabalho/Menu Iniciar, uma vez so.
+  # Melhor esforco: nunca derruba a sincronizacao.
+  try {
+    $atalho = Join-Path ([Environment]::GetFolderPath('Desktop')) 'JARVIS.lnk'
+    if (Test-Path -LiteralPath $atalho) { return }
+    foreach ($dir in @($PacoteDir, $Destino)) {
+      $criar = Join-Path $dir 'criar-atalhos-jarvis.ps1'
+      if (Test-Path -LiteralPath $criar) {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $criar -PacoteDir $dir -Destino $Destino | Out-Null
+        return
+      }
+    }
+  } catch { }
+}
+
 if (-not (Test-Path -LiteralPath (Join-Path $Destino 'token.txt'))) {
   Write-Host "Nao achei a instalacao do JARVIS em $Destino."
   Write-Host 'Rode primeiro o arquivo 1-INSTALAR-JARVIS.bat deste pacote.'
@@ -52,7 +68,9 @@ if ($verPacote -gt $verInstalada) {
     '4-TESTAR-E-LIGAR-JARVIS.bat', '5-ABRIR-PAINEL-JARVIS.bat',
     '6-PAINEL-AO-LIGAR-O-PC.bat', 'jarvis_ouvinte.py',
     'iniciar-ouvinte.bat', 'iniciar-ouvinte-oculto.vbs',
-    '7-LIGAR-OUVINTE-PC.bat')
+    '7-LIGAR-OUVINTE-PC.bat', '8-COLOCAR-JARVIS-NA-TELA.bat',
+    'abrir-jarvis.ps1', 'criar-atalhos-jarvis.ps1',
+    'jarvis-icone.ico', 'jarvis-icone.ico.b64')
   foreach ($a in $arquivos) {
     $origem = Join-Path $PacoteDir $a
     if (Test-Path -LiteralPath $origem) {
@@ -64,6 +82,7 @@ if ($verPacote -gt $verInstalada) {
 $rodando = Versao-Rodando
 if (-not $ForcarReinicio -and $rodando -ge $alvo) {
   Write-Host "Servidor JARVIS versao $rodando ja esta online."
+  Garantir-Icone
   exit 0
 }
 if ($rodando -ge 0 -and $rodando -lt $alvo) {
@@ -131,6 +150,7 @@ while ((Get-Date) -lt $limite) {
     if (Test-Path -LiteralPath $ouv) {
       Start-Process wscript.exe -ArgumentList ('"' + $ouv + '"')
     }
+    Garantir-Icone
     exit 0
   }
 }

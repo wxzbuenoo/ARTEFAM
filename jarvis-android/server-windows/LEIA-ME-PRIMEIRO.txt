@@ -108,6 +108,17 @@ Uso leve: ouvinte ~130 MB de RAM e ~52 MB de disco; nao trava
 o Promob. Atualizacoes futuras chegam sozinhas (celular e
 servidor); o arquivo 7 e so esta primeira vez.
 
+JARVIS COMO APLICATIVO NO PC (icone na tela)
+-------------------------------------------
+Dois cliques em 8-COLOCAR-JARVIS-NA-TELA.bat (uma vez so; os
+arquivos 1 e 7 tambem ja criam). Aparece o icone do reator
+"JARVIS" na Area de Trabalho e no Menu Iniciar. Clicar abre o
+painel em janela propria de aplicativo (sem barra de endereco,
+janela grande), ja ligando servidor e ouvinte se precisarem.
+Pra fixar na barra de tarefas: botao direito no icone da Area
+de Trabalho > Mostrar mais opcoes > Fixar na barra de tarefas
+(o Windows nao deixa script fixar sozinho).
+
 ARQUIVOS
 --------
 1-INSTALAR-JARVIS.bat ............ instala e liga tudo
@@ -119,6 +130,7 @@ ARQUIVOS
 6-PAINEL-AO-LIGAR-O-PC.bat ....... opcional: painel abre com o Windows
                                      (rode de novo pra desligar)
 7-LIGAR-OUVINTE-PC.bat ........... liga a escuta em segundo plano (v30, uma vez)
+8-COLOCAR-JARVIS-NA-TELA.bat ..... icone JARVIS na Area de Trabalho/Menu Iniciar
 detectar-python.ps1 .............. acha o Python de verdade
 sincronizar-servidor.ps1 ......... atualiza/religa o servidor (arquivos 4 e 5)
 jarvis_server.py ................. o cérebro (Python, sem instalar nada)
