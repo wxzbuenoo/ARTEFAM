@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Servidor do agente JARVIS (super IA, v31) — cérebro fora do celular.
+Servidor do agente JARVIS (super IA, v32) — cérebro fora do celular.
 
 Roda em qualquer lugar com Python 3 (PC de casa, Raspberry Pi, mini PC):
     JARVIS_TOKEN=um-segredo-so-do-lucas python3 jarvis_server.py
@@ -82,7 +82,7 @@ HOST = os.environ.get("JARVIS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("JARVIS_PORT", "8765"))
 LOCK = threading.Lock()  # só em volta de load/save/mutação da memória
 
-SERVER_VERSION = "31"
+SERVER_VERSION = "32"
 VERSION = int(SERVER_VERSION)
 STARTED_AT = time.monotonic()
 MAX_WORKERS = 5
@@ -129,6 +129,8 @@ SKILLS = [
     "cálculo, pesquisa na web, timer com aviso falado no PC",
     "mensagens do celular por notificação (resposta só com o envia dele)",
     "ligação por voz com autorização na hora",
+    "consumo real medido na hora (RAM, disco, CPU, bateria)",
+    "Spotify curtidos por voz (tocar, pausar, próxima, anterior)",
 ]
 
 
@@ -727,6 +729,26 @@ def classify(segment):
     if re.search(r"\b(seguranca|celular seguro|senha segura)\b", t):
         return {"kind": "security", "agent": "Agente Segurança",
                 "label": "segurança"}
+    if (t == "consumo" or re.search(
+            r"\b(gastando de memoria|gasta de memoria|"
+            r"uso do sistema|consumo de memoria|quanto voce usa|"
+            r"quanto voce gasta|quanto ta usando|"
+            r"quanto esta usando|memoria voce usa)\b", t)):
+        return {"kind": "consumo", "agent": "Agente Celular",
+                "label": "consumo"}
+    if "spotify" in t and re.search(
+            r"\b(curtid\w*|favorit\w*|liked|toca|tocar|playlist)\b", t) \
+            or (re.search(r"\bcurtid\w*\b", t)
+                and re.search(r"\b(toca|tocar|playlist)\b", t)):
+        return {"kind": "spotify_liked", "agent": "Agente Voz",
+                "label": "Spotify curtidos"}
+    if t in ("pausa a musica", "pausar a musica", "pausa o spotify",
+             "pausar o spotify", "pausa", "continuar a musica",
+             "continua a musica", "play", "proxima musica",
+             "musica seguinte", "proxima", "pula a musica",
+             "musica anterior", "anterior"):
+        return {"kind": "media", "agent": "Agente Voz",
+                "label": "música"}
     if re.search(r"\b(status do pc|como esta o pc|como esta o "
                  r"notebook|status do notebook|memoria do pc|"
                  r"espaco no pc)\b", t):
@@ -888,6 +910,257 @@ def pc_status_tool():
     snap = agents_snapshot()
     partes.append(f"agentes rodando {snap['running']}")
     return "status do PC: " + "; ".join(partes)
+
+
+def _fmt_mb(nbytes):
+    mb = nbytes / 1e6
+    if mb >= 1000:
+        return f"{mb / 1000:.1f} GB".replace(".", ",")
+    return f"{mb:.0f} MB"
+
+
+def _rss_bytes(pid=None):
+    """RAM real de um processo, sem biblioteca externa."""
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+            from ctypes import wintypes
+
+            class _Counters(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD),
+                            ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t),
+                            ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage",
+                             ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                            ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t)]
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(
+                0x1000, False, pid or os.getpid())
+            if not handle:
+                return 0
+            try:
+                counters = _Counters()
+                counters.cb = ctypes.sizeof(_Counters)
+                ok = ctypes.windll.psapi.GetProcessMemoryInfo(
+                    handle, ctypes.byref(counters), counters.cb)
+                return int(counters.WorkingSetSize) if ok else 0
+            finally:
+                kernel32.CloseHandle(handle)
+        status = Path(f"/proc/{pid or os.getpid()}/status").read_text()
+        m = re.search(r"VmRSS:\s*(\d+) kB", status)
+        return int(m.group(1)) * 1024 if m else 0
+    except Exception:
+        return 0
+
+
+def _ouvinte_rss_bytes():
+    """RAM do ouvinte nativo (outro python com jarvis_ouvinte)."""
+    try:
+        if sys.platform.startswith("win"):
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "Get-CimInstance Win32_Process | Where-Object "
+                 "{ $_.CommandLine -match 'jarvis_ouvinte' } | "
+                 "Select-Object -ExpandProperty ProcessId"],
+                capture_output=True, text=True, timeout=10).stdout
+            total = 0
+            for line in out.splitlines():
+                line = line.strip()
+                if line.isdigit() and int(line) != os.getpid():
+                    total += _rss_bytes(int(line))
+            return total
+        total = 0
+        for proc in Path("/proc").glob("[0-9]*"):
+            try:
+                if int(proc.name) == os.getpid():
+                    continue
+                if b"jarvis_ouvinte" in (proc / "cmdline").read_bytes():
+                    total += _rss_bytes(int(proc.name))
+            except Exception:
+                continue
+        return total
+    except Exception:
+        return 0
+
+
+def _ram_total_livre():
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+
+            class _Mem(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong),
+                            ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual",
+                             ctypes.c_ulonglong)]
+            mem = _Mem()
+            mem.dwLength = ctypes.sizeof(_Mem)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(
+                    ctypes.byref(mem)):
+                return int(mem.ullTotalPhys), int(mem.ullAvailPhys)
+            return 0, 0
+        info = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            parts = line.split(":")
+            if len(parts) == 2:
+                info[parts[0]] = int(parts[1].split()[0]) * 1024
+        return info.get("MemTotal", 0), info.get("MemAvailable", 0)
+    except Exception:
+        return 0, 0
+
+
+def _cpu_percent():
+    """Uso de CPU do notebook agora (amostra curta, real)."""
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+            from ctypes import wintypes
+
+            def _times():
+                idle, kernel, user = (wintypes.FILETIME(),
+                                      wintypes.FILETIME(),
+                                      wintypes.FILETIME())
+                ctypes.windll.kernel32.GetSystemTimes(
+                    ctypes.byref(idle), ctypes.byref(kernel),
+                    ctypes.byref(user))
+
+                def _val(ft):
+                    return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+                return _val(idle), _val(kernel) + _val(user)
+            idle1, total1 = _times()
+            time.sleep(0.3)
+            idle2, total2 = _times()
+            if total2 <= total1:
+                return None
+            return round(100 * (1 - (idle2 - idle1) / (total2 - total1)))
+        def _stat():
+            nums = [int(x) for x in
+                    Path("/proc/stat").read_text().splitlines()[0]
+                    .split()[1:]]
+            return nums[3] + nums[4], sum(nums)
+        idle1, total1 = _stat()
+        time.sleep(0.3)
+        idle2, total2 = _stat()
+        if total2 <= total1:
+            return None
+        return round(100 * (1 - (idle2 - idle1) / (total2 - total1)))
+    except Exception:
+        return None
+
+
+def consumo_dados():
+    """Números reais do consumo no PC, medidos na hora."""
+    servidor = _rss_bytes()
+    ouvinte = _ouvinte_rss_bytes()
+    total_ram, livre_ram = _ram_total_livre()
+    disco_jarvis = 0
+    try:
+        for caminho in HERE.rglob("*"):
+            try:
+                if caminho.is_file():
+                    disco_jarvis += caminho.stat().st_size
+            except OSError:
+                continue
+    except Exception:
+        pass
+    try:
+        uso = shutil.disk_usage(str(HERE))
+        disco_livre, disco_total = uso.free, uso.total
+    except Exception:
+        disco_livre = disco_total = 0
+    return {
+        "servidor_ram": servidor, "ouvinte_ram": ouvinte,
+        "jarvis_ram": servidor + ouvinte,
+        "ram_total": total_ram, "ram_livre": livre_ram,
+        "disco_jarvis": disco_jarvis,
+        "disco_livre": disco_livre, "disco_total": disco_total,
+        "cpu_percent": _cpu_percent(),
+        "nucleos": os.cpu_count() or 0,
+    }
+
+
+def consumo_tool():
+    d = consumo_dados()
+    ouvinte = (f" e o ouvinte {_fmt_mb(d['ouvinte_ram'])}"
+               if d["ouvinte_ram"] else "")
+    ouv = listener_status()
+    mic = ""
+    if ouv.get("ouvindo") and ouv.get("mic_pico_db") is not None:
+        pico = ouv["mic_pico_db"]
+        nivel = ("bem baixo" if pico < -35 else
+                 "baixo" if pico < -25 else
+                 "bom" if pico < -12 else "forte")
+        mic = (f" Microfone do PC chegando em nível {nivel} "
+               f"({ouv.get('microfone') or 'padrão'}), ganho "
+               f"automático em {ouv.get('mic_ganho') or 1}x — "
+               "voz normal, sem gritar.")
+    cpu = (f" Processador em {d['cpu_percent']}% agora, "
+           f"{d['nucleos']} núcleos."
+           if d["cpu_percent"] is not None else "")
+    return (
+        f"tô usando {_fmt_mb(d['jarvis_ram'])} de memória aqui no "
+        f"PC, senhor (servidor {_fmt_mb(d['servidor_ram'])}{ouvinte}), "
+        f"e sobra {_fmt_mb(d['ram_livre'])} livre de "
+        f"{_fmt_mb(d['ram_total'])} do notebook. De espaço eu ocupo "
+        f"{_fmt_mb(d['disco_jarvis'])} e sobra "
+        f"{_fmt_mb(d['disco_livre'])} livre no disco.{cpu}{mic}")
+
+
+def _media_key_windows(vk):
+    import ctypes
+    ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+    ctypes.windll.user32.keybd_event(vk, 0, 2, 0)  # solta a tecla
+
+
+def spotify_liked_tool():
+    """Músicas Curtidas no Spotify do PC: link oficial + play."""
+    aberto = False
+    for uri in ("spotify:collection:tracks",
+                "https://open.spotify.com/collection/tracks"):
+        try:
+            _abrir_caminho(uri)
+            aberto = True
+            break
+        except Exception:
+            continue
+    if not aberto:
+        raise ToolFailure("não consegui abrir o Spotify neste PC")
+    if sys.platform.startswith("win"):
+        def _play():
+            time.sleep(2.5)
+            try:
+                _media_key_windows(0xB3)  # play/pause
+            except Exception:
+                pass
+        threading.Thread(target=_play, daemon=True).start()
+    return ("suas músicas curtidas no Spotify do PC; se não começar "
+            "sozinho, é um toque no play (login ou toque que o "
+            "Spotify pede)")
+
+
+def media_tool(text):
+    t = norm(text)
+    if not sys.platform.startswith("win"):
+        raise ToolFailure("controle de música é no PC Windows")
+    if "proxima" in t or "seguinte" in t or "pula" in t:
+        _media_key_windows(0xB0)
+        return "próxima música"
+    if "anterior" in t:
+        _media_key_windows(0xB1)
+        return "música anterior"
+    _media_key_windows(0xB3)
+    return "pausado" if "pausa" in t else "tocando"
 
 
 _PROGRAMAS = {
@@ -1185,6 +1458,12 @@ def dispatch(subtask, context="", snapshot=None):
         if mem["notes"]:
             parts.append("última anotação: " + mem["notes"][-1])
         return "resumo: " + "; ".join(parts)
+    if kind == "consumo":
+        return consumo_tool()
+    if kind == "spotify_liked":
+        return spotify_liked_tool()
+    if kind == "media":
+        return media_tool(text)
     if kind == "pc_status":
         return pc_status_tool()
     if kind == "open_program":
@@ -2431,7 +2710,10 @@ function conferirServidor() {
         .map(function (s) { return " · " + s.nome; }).join("")) +
       " · voz " + (h.voz || "") +
       " · ouvinte PC: " + (h.ouvinte_pc && h.ouvinte_pc.ouvindo
-        ? "ouvindo em segundo plano" : "desligado (arquivo 7)");
+        ? "ouvindo em segundo plano" : "desligado (arquivo 7)") +
+      (h.consumo ? " · RAM do JARVIS " + h.consumo.servidor_ram_mb +
+        " MB · livre " + h.consumo.ram_livre_gb + " de " +
+        h.consumo.ram_total_gb + " GB" : "");
     if (estado === "reconectando") porEstado("esperando");
   }).catch(function () {
     servidorOk = false;
@@ -2660,7 +2942,11 @@ def listener_status():
             encoding="utf-8"))
         fresco = time.time() - float(dados.get("atualizado", 0)) < 120
         return {"ouvindo": bool(dados.get("ouvindo")) and fresco,
-                "erro": dados.get("erro", "") if fresco else "sem sinal"}
+                "erro": dados.get("erro", "") if fresco else "sem sinal",
+                "mic_pico_db": dados.get("mic_pico_db"),
+                "mic_ruido_db": dados.get("mic_ruido_db"),
+                "mic_ganho": dados.get("mic_ganho"),
+                "microfone": dados.get("microfone", "")}
     except (OSError, ValueError, TypeError):
         return {"ouvindo": False, "erro": "ouvinte não instalado (arquivo 7)"}
 
@@ -2714,6 +3000,16 @@ class Handler(BaseHTTPRequestHandler):
                                     "voz": VOICE_PROFILES[current_voice_profile()]["rotulo"],
                 "voz_perfil": current_voice_profile(),
                                     "ouvinte_pc": listener_status(),
+                                    "consumo": {
+                                        "servidor_ram_mb": round(
+                                            _rss_bytes() / 1e6),
+                                        "ram_livre_gb": round(
+                                            _ram_total_livre()[1] / 1e9,
+                                            1),
+                                        "ram_total_gb": round(
+                                            _ram_total_livre()[0] / 1e9,
+                                            1),
+                                    },
                                     "servidores": snap["servidores"],
                                     "auto_update": auto_update_enabled(),
                                     "skills": SKILLS})

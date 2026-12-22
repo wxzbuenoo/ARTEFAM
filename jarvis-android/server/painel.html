@@ -283,7 +283,10 @@ function conferirServidor() {
       "servidor v" + h.version + " online · agentes trabalhando: " +
       h.agents_running + " · voz " + (h.voz || "") +
       " · ouvinte PC: " + (h.ouvinte_pc && h.ouvinte_pc.ouvindo
-        ? "ouvindo em segundo plano" : "desligado (arquivo 7)");
+        ? "ouvindo em segundo plano" : "desligado (arquivo 7)") +
+      (h.consumo ? " · RAM do JARVIS " + h.consumo.servidor_ram_mb +
+        " MB · livre " + h.consumo.ram_livre_gb + " de " +
+        h.consumo.ram_total_gb + " GB" : "");
     if (estado === "reconectando") porEstado("esperando");
   }).catch(function () {
     servidorOk = false;

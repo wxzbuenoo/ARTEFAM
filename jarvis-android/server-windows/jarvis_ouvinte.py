@@ -24,7 +24,9 @@ Uso:
   python jarvis_ouvinte.py --instalar  # baixa dependências + modelo
   python jarvis_ouvinte.py --teste     # testa o detector (sem microfone)
 """
+import array
 import json
+import math
 import os
 import queue
 import re
@@ -37,7 +39,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-OUVINTE_VERSION = "31"
+OUVINTE_VERSION = "32"
 HERE = Path(__file__).resolve().parent
 MODELO_DIR = HERE / "modelo-voz"
 MODELO_NOME = "vosk-model-small-pt-0.3"
@@ -63,14 +65,89 @@ def log(msg):
         pass
 
 
+# v32: nível real captado (pra revisão completa dizer se o mic
+# tá baixo/ruidoso) e qual microfone foi escolhido.
+NIVEL = {"pico_db": -90.0, "ruido_db": -90.0, "ganho": 1.0,
+         "microfone": ""}
+
+
 def status(ouvindo, erro=""):
     try:
         STATUS_FILE.write_text(json.dumps({
             "ouvindo": bool(ouvindo), "erro": erro,
             "versao": OUVINTE_VERSION, "atualizado": int(time.time()),
+            "mic_pico_db": round(NIVEL["pico_db"], 1),
+            "mic_ruido_db": round(NIVEL["ruido_db"], 1),
+            "mic_ganho": round(NIVEL["ganho"], 2),
+            "microfone": NIVEL["microfone"],
         }), encoding="utf-8")
     except OSError:
         pass
+
+
+# ------------------------------------------------- ganho automático
+class GanhoAutomatico:
+    """v32: voz normal de longe sem gritar.
+
+    O Vosk pequeno foi treinado em volume normal; fala baixa de
+    longe chegava fraca e ele só entendia gritando. Aqui cada
+    bloco é medido: estima o ruído de fundo, sobe a fala quieta
+    até o nível alvo, segura a fala forte com limitador macio e
+    corta o ronco grave (passa-altas simples). Ganho muda devagar
+    pra não bombear o ruído entre as palavras.
+    """
+
+    ALVO_RMS = 2600.0        # nível de fala que o modelo entende bem
+    GANHO_MAX = 24.0         # ~+28 dB pra voz bem longe
+    GANHO_MIN = 0.25
+
+    def __init__(self):
+        self.ganho = 4.0
+        self.ruido_rms = 60.0
+        self._hp_prev_in = 0.0
+        self._hp_prev_out = 0.0
+
+    def processar(self, bloco):
+        amostras = array.array("h")
+        amostras.frombytes(bloco[:len(bloco) - len(bloco) % 2])
+        if not amostras:
+            return bloco
+        # Passa-altas de 1 polo (~90 Hz a 16 kHz): tira ronco da
+        # marcenaria/ventilador sem comer a voz.
+        filtradas = array.array("h", bytes(2 * len(amostras)))
+        for i, x in enumerate(amostras):
+            y = 0.965 * (self._hp_prev_out + x - self._hp_prev_in)
+            self._hp_prev_in = float(x)
+            self._hp_prev_out = y
+            filtradas[i] = max(-32768, min(32767, int(y)))
+        rms = math.sqrt(sum(v * v for v in filtradas) / len(filtradas))
+        pico = max(abs(v) for v in filtradas) or 1
+        # Ruído de fundo: acompanha os blocos quietos devagar.
+        if rms < self.ruido_rms * 1.6:
+            self.ruido_rms = 0.97 * self.ruido_rms + 0.03 * max(rms, 1.0)
+        NIVEL["ruido_db"] = 20 * math.log10(max(self.ruido_rms, 1) / 32768)
+        NIVEL["pico_db"] = max(
+            NIVEL["pico_db"] - 0.02,
+            20 * math.log10(pico / 32768))
+        # Só ajusta ganho quando há fala acima do ruído.
+        if rms > max(self.ruido_rms * 2.2, 90.0):
+            desejado = self.ALVO_RMS / rms
+            desejado = max(self.GANHO_MIN,
+                           min(self.GANHO_MAX, desejado))
+            # Sobe rápido (não perde o começo), desce devagar.
+            passo = 0.45 if desejado > self.ganho else 0.12
+            self.ganho += (desejado - self.ganho) * passo
+        NIVEL["ganho"] = self.ganho
+        saida = array.array("h", bytes(2 * len(filtradas)))
+        for i, v in enumerate(filtradas):
+            x = v * self.ganho
+            # Limitador macio: gritar não estoura nem distorce.
+            if x > 24000:
+                x = 24000 + (x - 24000) * 0.18
+            elif x < -24000:
+                x = -24000 + (x + 24000) * 0.18
+            saida[i] = max(-32768, min(32767, int(x)))
+        return saida.tobytes()
 
 
 # ------------------------------------------------- detector da palavra
@@ -92,7 +169,8 @@ COMANDO_INICIO = (
 # Variantes fortes: quase nunca são conversa comum no começo da frase.
 RE_FORTE = re.compile(
     r"^(jarvis|djavis|djarvis|garvis|jarbis|jarvins|ja vico|ja vice|"
-    r"ja viste|jarvi)\b\s*(.*)$")
+    r"ja viste|jarvi|jervis|jarves|jarviz|jarviss|ja vis|jar vis|"
+    r"dja vis|ja vici|javir|jarvim)\b\s*(.*)$")
 # Variantes ambíguas: só acordam com comando de verdade depois, ou
 # sozinhas na frase ("Jarvis." transcrito "já aviso").
 RE_AMBIGUA = re.compile(r"^(ja aviso|ja vi isso|ja vi)\b\s*(.*)$")
@@ -366,12 +444,47 @@ def _instancia_unica():
     return True
 
 
+def _escolher_microfone(sd):
+    """v32: melhor microfone disponível, não só o padrão.
+
+    Prefere microfone/headset de verdade; evita mixagem estéreo e
+    dispositivos virtuais (que ouvem o próprio PC, não o Lucas).
+    Sem candidato claro, usa o padrão do Windows.
+    """
+    try:
+        dispositivos = sd.query_devices()
+        padrao = sd.default.device[0]
+    except Exception:
+        return None, "padrão do Windows"
+    candidatos = []
+    for i, d in enumerate(dispositivos):
+        if d.get("max_input_channels", 0) < 1:
+            continue
+        nome = (d.get("name") or "").lower()
+        if any(x in nome for x in ("stereo mix", "mixagem", "virtual",
+                                   "cable", "voicemeeter")):
+            continue
+        pontos = 0
+        if any(x in nome for x in ("microphone", "microfone", "mic",
+                                   "headset", "fone")):
+            pontos += 3
+        if i == padrao:
+            pontos += 2
+        if d.get("max_input_channels", 0) >= 2:
+            pontos += 1
+        candidatos.append((pontos, i, d.get("name") or str(i)))
+    if not candidatos:
+        return None, "padrão do Windows"
+    candidatos.sort(reverse=True)
+    return candidatos[0][1], candidatos[0][2]
+
+
 def ouvir():
     import sounddevice as sd
     from vosk import KaldiRecognizer, Model, SetLogLevel
     SetLogLevel(-1)
     modelo = Model(str(MODELO_DIR / MODELO_NOME))
-    fila = queue.Queue(maxsize=200)
+    fila = queue.Queue(maxsize=400)
 
     def callback(indata, frames, tempo, estado_audio):
         try:
@@ -380,19 +493,66 @@ def ouvir():
             pass
 
     rec = KaldiRecognizer(modelo, 16000)
+    # v32: segundo reconhecedor SÓ de wake word, gramática
+    # restrita. Medido com áudio real: o modelo pequeno engole o
+    # nome na transcrição livre ("Jarvis, que horas são" vira só
+    # "que horas são"), mas com gramática ele ouve "vice/viço"
+    # até a -30 dB. Ele só ABRE a janela; quem decide o comando
+    # é o reconhecedor completo (conversa comum continua fora).
+    gramatica_wake = json.dumps(
+        ["já aviso", "já vice", "já viço", "já viste", "já vi isso",
+         "vice", "viço", "aviso", "[unk]"], ensure_ascii=False)
+    rec_wake = KaldiRecognizer(modelo, 16000, gramatica_wake)
     acordado_ate = 0.0
-    log("ouvindo em segundo plano: só ajo depois de ouvir JARVIS.")
+    ganho = GanhoAutomatico()
+    dispositivo, nome_mic = _escolher_microfone(sd)
+    NIVEL["microfone"] = nome_mic
+    log(f"ouvindo em segundo plano pelo microfone: {nome_mic}. "
+        "Só ajo depois de ouvir JARVIS, em voz normal.")
     status(True)
-    with sd.RawInputStream(samplerate=16000, blocksize=4000, dtype="int16",
-                           channels=1, callback=callback):
+    ultimo_status = time.time()
+    with sd.RawInputStream(samplerate=16000, blocksize=1600,
+                           dtype="int16", channels=1,
+                           device=dispositivo, callback=callback):
         while True:
             try:
                 bloco = fila.get(timeout=30)
             except queue.Empty:
                 status(True)        # sinal de vida pro diagnóstico
                 continue
+            # v32: ganho automático antes do modelo — voz normal
+            # de longe sobe pro nível que ele entende, sem gritar.
+            bloco = ganho.processar(bloco)
+            if time.time() - ultimo_status > 30:
+                ultimo_status = time.time()
+                status(True)        # nível do mic pro diagnóstico
+            # Wake word em paralelo (gramática restrita).
+            if rec_wake.AcceptWaveform(bloco):
+                texto_wake = json.loads(
+                    rec_wake.Result()).get("text", "").strip()
+            else:
+                texto_wake = json.loads(
+                    rec_wake.PartialResult()).get("partial", "").strip()
+            if texto_wake and time.time() >= acordado_ate and \
+                    normalizar(texto_wake) in (
+                        "vice", "vico", "ja vice", "ja vico",
+                        "ja aviso", "ja viste", "ja vi isso", "aviso"):
+                acordado_ate = time.time() + 20
+                log(f"ouvi o nome ({texto_wake}); esperando o comando.")
             if not rec.AcceptWaveform(bloco):
-                continue            # parcial do ambiente: ignora
+                # v32: parcial com o nome já acorda a janela — de
+                # longe o resultado final às vezes vem mastigado.
+                try:
+                    parcial = json.loads(
+                        rec.PartialResult()).get("partial", "")
+                except Exception:
+                    parcial = ""
+                if parcial and time.time() >= acordado_ate:
+                    tipo_p, _ = detectar(parcial, acordado=False)
+                    if tipo_p in ("acordou", "comando"):
+                        acordado_ate = time.time() + 20
+                        log("ouvi o nome (parcial); esperando o comando.")
+                continue
             texto = json.loads(rec.Result()).get("text", "").strip()
             if not texto:
                 continue
@@ -401,11 +561,13 @@ def ouvir():
             if tipo == "ignorar":
                 continue
             if tipo == "acordou":
-                acordado_ate = time.time() + 12
+                acordado_ate = time.time() + 20
                 log("ouvi o nome; esperando o comando.")
                 continue
             # comando de verdade: cérebro local -> voz na caixa de som
-            acordado_ate = 0.0
+            # v32 conversa contínua: depois de responder, janela de
+            # 15s pra emendar sem repetir o nome gritando.
+            acordado_ate = time.time() + 15
             log(f"comando ouvido: {comando!r}")
             try:
                 resposta = perguntar(comando)
@@ -418,6 +580,7 @@ def ouvir():
             while not fila.empty():
                 fila.get_nowait()
             rec = KaldiRecognizer(modelo, 16000)
+            rec_wake = KaldiRecognizer(modelo, 16000, gramatica_wake)
             status(True)
 
 

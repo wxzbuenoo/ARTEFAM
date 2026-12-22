@@ -1448,6 +1448,17 @@ class MainActivity : Activity() {
         // (ouvindo/pensando/falando pelo brilho e animação), sem
         // recalcular lista nenhuma. Leve e fluido.
         core.mode = if (JarvisService.running) JarvisState.mode else "DESLIGADO"
+        // v32: consumo pedido por voz aparece na linha de estado
+        // por 90s; depois volta ao estado da escuta.
+        val usageFresh = JarvisState.usageLine.isNotBlank() &&
+            System.currentTimeMillis() - JarvisState.usageAt < 90_000
+        modeText.text = when {
+            usageFresh -> JarvisState.usageLine
+            JarvisService.running && !JarvisState.micPermissionOk ->
+                "PERMITA O MICROFONE, SENHOR"
+            JarvisService.running -> "DIGA JARVIS"
+            else -> "DESLIGADO"
+        }
         core.armor = Prefs.armor(this)
         core.eco = Prefs.eco(this)
         if (::hudBackground.isInitialized &&

@@ -390,6 +390,12 @@ object Prefs {
         prefs(ctx).edit()
             .putFloat("wake_threshold", value.coerceIn(0.3f, 0.8f)).apply()
 
+    // v32: calibração do microfone (pico RMS da voz normal dele).
+    fun micCalibratedPeak(ctx: Context): Float =
+        prefs(ctx).getFloat("mic_calibrated_peak", -90f)
+    fun setMicCalibratedPeak(ctx: Context, value: Float) =
+        prefs(ctx).edit().putFloat("mic_calibrated_peak", value).apply()
+
     // ---------- v18: resumo da manhã em horário opcional ----------
     fun morningEnabled(ctx: Context): Boolean =
         prefs(ctx).getBoolean("morning_enabled", false)

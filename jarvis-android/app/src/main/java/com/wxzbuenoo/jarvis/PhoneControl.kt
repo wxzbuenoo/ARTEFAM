@@ -1,6 +1,7 @@
 package com.wxzbuenoo.jarvis
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -11,7 +12,11 @@ import android.location.LocationManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Debug
 import android.os.Environment
+import android.os.Process
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.os.StatFs
 import android.provider.AlarmClock
 import android.provider.ContactsContract
@@ -502,6 +507,113 @@ object PhoneControl {
         } catch (_: Exception) {
             "Não consegui ler a localização agora, senhor."
         }
+    }
+
+    // ---------- Consumo real (v32) ----------
+    // "JARVIS, quanto você tá gastando de memória": números medidos
+    // na hora, linguagem simples. Nada estimado/inventado.
+
+    private fun fmtMb(bytes: Long): String {
+        val mb = bytes / 1_000_000.0
+        return if (mb >= 1000) {
+            "%.1f GB".format(Locale("pt", "BR"), mb / 1000)
+        } else {
+            "%.0f MB".format(Locale("pt", "BR"), mb)
+        }
+    }
+
+    private fun dirSize(file: java.io.File?): Long {
+        if (file == null || !file.exists()) return 0
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { dirSize(it) } ?: 0
+    }
+
+    /** Linha curta pro painel + fala completa do consumo. */
+    fun usageReport(ctx: Context, batteryPercent: Int): Pair<String, String> {
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE)
+            as ActivityManager
+        val mem = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mem)
+        // RAM do próprio processo JARVIS (PSS total, em KB).
+        val dbg = Debug.MemoryInfo()
+        Debug.getMemoryInfo(dbg)
+        val jarvisRam = dbg.totalPss.toLong() * 1024
+        // Armazenamento do JARVIS: dados + cache + o próprio APK.
+        var jarvisDisk = dirSize(ctx.filesDir) + dirSize(ctx.cacheDir) +
+            dirSize(ctx.getExternalFilesDir(null))
+        try {
+            jarvisDisk += java.io.File(
+                ctx.applicationInfo.sourceDir).length()
+        } catch (_: Exception) { }
+        val stat = StatFs(Environment.getDataDirectory().path)
+        // Processamento: tempo de CPU do processo desde que ligou.
+        val cpuSec = Process.getElapsedCpuTime() / 1000
+        val cores = Runtime.getRuntime().availableProcessors()
+        val battery = if (batteryPercent >= 0) {
+            " Bateria em $batteryPercent%."
+        } else ""
+        val panel = "RAM ${fmtMb(jarvisRam)} · livre " +
+            "${fmtMb(mem.availMem)} de ${fmtMb(mem.totalMem)} · " +
+            "ocupo ${fmtMb(jarvisDisk)} · disco livre " +
+            fmtMb(stat.availableBytes) +
+            if (batteryPercent >= 0) " · bateria $batteryPercent%" else ""
+        val speech = "Tô usando ${fmtMb(jarvisRam)} de memória, " +
+            "senhor, e sobra ${fmtMb(mem.availMem)} livre de " +
+            "${fmtMb(mem.totalMem)} do celular. De espaço eu ocupo " +
+            "${fmtMb(jarvisDisk)} e sobra ${fmtMb(stat.availableBytes)} " +
+            "livre. Processamento: $cores núcleos, já usei " +
+            "${cpuSec / 60} minutos de CPU desde que liguei.$battery"
+        return panel to speech
+    }
+
+    // ---------- Spotify (v32) ----------
+    // "tocar minha playlist de curtidos": abre as Músicas Curtidas
+    // pelo link oficial e manda o play. Sem login/toque do Spotify
+    // ele abre na tela certa e o Lucas toca uma vez.
+
+    fun spotifyLiked(ctx: Context): String {
+        val pkg = "com.spotify.music"
+        val installed = try {
+            ctx.packageManager.getPackageInfo(pkg, 0); true
+        } catch (_: Exception) { false }
+        if (!installed) {
+            val web = open(ctx, Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://open.spotify.com/collection/tracks")))
+            return if (web) {
+                "Spotify não instalado aqui, senhor. Abri suas " +
+                    "curtidas no navegador; entre na conta e toque " +
+                    "em tocar."
+            } else "Não achei o Spotify neste celular, senhor."
+        }
+        val opened = open(ctx, Intent(
+            Intent.ACTION_VIEW, Uri.parse("spotify:collection:tracks")
+        ).setPackage(pkg)) || open(ctx, Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://open.spotify.com/collection/tracks")
+        ).setPackage(pkg))
+        if (!opened) return "Não consegui abrir o Spotify, senhor."
+        // Play depois que a tela carrega (tecla de mídia oficial).
+        Thread {
+            try {
+                Thread.sleep(2_200)
+                mediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PLAY)
+            } catch (_: Exception) { }
+        }.apply { isDaemon = true; start() }
+        return "Suas músicas curtidas no Spotify, senhor. Se não " +
+            "começar sozinho, é um toque no play."
+    }
+
+    fun mediaKey(ctx: Context, keyCode: Int): Boolean = try {
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE)
+            as AudioManager
+        am.dispatchMediaKeyEvent(
+            KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        am.dispatchMediaKeyEvent(
+            KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        true
+    } catch (_: Exception) {
+        false
     }
 
     // ---------- Bateria e armazenamento ----------

@@ -71,6 +71,11 @@ object JarvisState {
     /** v18: escuta leve da bateria inteligente ativa agora. */
     @Volatile var lightListening: Boolean = false
 
+    /** v32: consumo medido na hora (comando "quanto você tá
+     *  gastando de memória"), linha curta pro painel. */
+    @Volatile var usageLine: String = ""
+    @Volatile var usageAt: Long = 0L
+
     /** v25: autoevolução — uma linha curta para o painel limpo. */
     @Volatile var evolutionLine: String = "Evolução ligada · aprendendo com você"
 
