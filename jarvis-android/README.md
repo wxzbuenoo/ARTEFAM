@@ -1115,3 +1115,75 @@ apagada e chame "JARVIS, que horas são?" sem tocar no celular;
 depois "JARVIS, vê o clima, calcula orçamento Artefam 2,20 por
 2,52 e me fala uma cotação da Petrobras" e "JARVIS, que versão
 você está".
+
+## v28 — painel bonito com luz, rápido, voz pelo servidor, microfone e autoevolução (21/12/2026)
+
+Relatos do Lucas na v27: painel "pior, só preto"; processamento
+lento; voz robótica continua; microfone ruim (não ouve de longe,
+corta a fala e fica quieto). E o pedido novo: ele não quer mais
+instalar evolução manualmente — o JARVIS instala sozinho.
+
+- **Painel**: a causa do preto era o fundo HUD criado mas
+  `GONE` na v27, com fundo quase preto. Agora fundo azul profundo
+  em degradê com brilho atrás do reator, reator grande (94% da
+  menor dimensão) com halo em camadas, anel segmentado, anéis HUD
+  contra-girando, partículas e núcleo branco quente. Estados pela
+  luz, sem texto/botão: sentinela respira azul calmo; ouvindo ele
+  falar, a luz acende forte com 48 barras reagindo ao nível real
+  do microfone; pensando gira mais rápido em ciano/dourado;
+  falando pulsa; reconectando pisca âmbar suave. Nunca preto.
+- **Velocidade**: o maior gargalo era esperar silêncio — 6s de
+  silêncio completo + 1,6s fixos juntando fragmentos. Agora
+  silêncio de fim de fala ~1,3–2s (acordado) e junção inteligente
+  (comando completo ~0,45s; frase terminando em conjunção espera
+  mais, sem cortar). Cérebro: servidor que acabou de falhar não é
+  tentado de novo em série; modelos da nuvem em corrida escalonada
+  (segundo só entra se o primeiro passar de 1,2s — os dois juntos
+  tomaram 429 do gateway gratuito no teste); cache de 10 min pra
+  pergunta repetida; menos tokens; conexão reaproveitada. Medido
+  na VM em 21/12: pergunta simples no cérebro gratuito ~0,8s.
+  A revisão completa fala o tempo da última resposta.
+- **Voz neural pelo servidor**: a voz Antônio continua podendo
+  vir do celular (Edge direto), mas agora corre em paralelo com o
+  notebook: `POST /voz` autenticado no `jarvis_server.py` gera o
+  Antônio lá (cache por frase) e o celular só toca — se o serviço
+  de voz bloqueia o celular/VPN, o notebook passa. Espera total da
+  voz caiu de 6s+retry pra teto de 3,5s antes do Google natural;
+  robô do aparelho só em último caso. A revisão completa diz qual
+  fonte falou por último e o motivo concreto se caiu pra reserva.
+  Testado na VM: `/voz` sem token 401; com token, MP3 válido
+  (MPEG layer III, 48 kbps, 24 kHz); cache instantâneo.
+- **Microfone**: reconhecedor padrão do Google primeiro (pt-BR de
+  longe melhor no Galaxy dele), on-device como reserva automática;
+  até 10 alternativas pontuadas (a que contém JARVIS/comando
+  conhecido vence); variantes novas de pronúncia de longe (djavis,
+  jarbis, garvis, jarvins, dja vis...) sem palavra comum da casa
+  pra não disparar com TV; correção de comandos conhecidos
+  (Artefam, revisão completa, versão, agentes, Vivo, orçamento);
+  fragmentos juntados sem cortar; janela de conversa renova depois
+  da resposta; se não entender, pede pra repetir curto em vez de
+  ficar quieto. A revisão completa diz reconhecedor em uso e se a
+  captação está chegando. Honesto: microfone de celular não ouve a
+  casa toda igual filme — na mesa, sem capa tampando, capta bem
+  melhor que no bolso.
+- **Autoevolução de verdade (celular)**: ligada por padrão,
+  autorizada pelo Lucas. O app confere o `update.json` sozinho,
+  baixa, confere SHA-256 + pacote + mesma assinatura + versão
+  maior e instala sozinho via PackageInstaller
+  (`USER_ACTION_NOT_REQUIRED`, Android 12+) em momento ocioso —
+  nunca no meio de conversa. Depois anuncia uma vez: "Atualizei
+  pra versão X, senhor". Se o Android/Samsung pedir confirmação
+  mesmo assim, ele avisa honesto e abre a tela uma vez, sem fingir
+  que instalou. Única autorização: "instalar apps" pro JARVIS uma
+  vez só, se ainda não estiver dada. Voz: "liga/desliga a evolução
+  automática"; estado na revisão completa. A v28 é a última
+  instalada pelo link; da v29 em diante, sozinho.
+- **Autoevolução (notebook)**: o servidor se atualiza sozinho a
+  partir do repositório do Lucas (versão maior, código que
+  compila), com backup, reinício, conferência no `/health` e
+  rollback automático se a versão nova não subir. Token e memória
+  preservados. Desligar: `JARVIS_NO_AUTO_UPDATE=1` ou arquivo
+  `sem-auto-update.txt`. Desta vez ainda é preciso rodar o arquivo
+  4 uma última vez pra entrar a v28 no notebook; depois, sozinho.
+- Build manual sem Gradle: `./build-manual.sh jarvis-v28.apk`
+  (aapt2 + kotlinc + d8 + zipalign + apksigner, mesma chave debug).

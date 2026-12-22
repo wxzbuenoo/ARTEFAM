@@ -79,6 +79,18 @@ object Brain {
 
     @Volatile var lastModel: String = ""
 
+    // v28 velocidade: cache curto de respostas repetidas (pergunta
+    // igual em até 10 min responde na hora, sem rede). Nunca pra
+    // coisa que muda (hora, clima, cotação, notícia...).
+    private val answerCache = mutableMapOf<String, Pair<Long, String>>()
+    private fun cacheable(question: String): Boolean {
+        val q = question.lowercase()
+        return listOf("hora", "hoje", "agora", "clima", "tempo",
+            "cotacao", "cotação", "preco", "preço", "noticia",
+            "notícia", "amanha", "amanhã", "ontem", "data")
+            .none { q.contains(it) }
+    }
+
     // v19: processamento melhor — tenta primeiro o modelo que
     // respondeu por último e pula por 60s quem acabou de falhar,
     // em vez de bater no modelo quebrado a cada pergunta.
@@ -95,10 +107,19 @@ object Brain {
         longAnswer: Boolean = false,
         appContext: android.content.Context? = null
     ): String? {
+        // v28: cache primeiro (resposta repetida = instantânea).
+        if (cacheable(question)) {
+            synchronized(lock) {
+                val hit = answerCache[question.trim().lowercase()]
+                if (hit != null &&
+                    System.currentTimeMillis() - hit.first < 600_000L
+                ) return hit.second
+            }
+        }
         // v21: servidor do agente primeiro (cérebro fora do celular,
-        // canal autenticado). Sem servidor ou sem resposta, cai para
-        // a rota direta na nuvem abaixo — nunca fica mudo por isso.
-        if (appContext != null) {
+        // canal autenticado). v28: se ele falhou agora há pouco,
+        // não espera falhar de novo em série — nuvem direto.
+        if (appContext != null && !AgentServer.recentlyFailed()) {
             val fromServer = AgentServer.ask(appContext, question, context)
             if (!fromServer.isNullOrBlank()) {
                 val spoken = shorten(fromServer, longAnswer)
@@ -107,6 +128,9 @@ object Brain {
                         history.add("user" to question)
                         history.add("assistant" to spoken)
                         while (history.size > 6) history.removeAt(0)
+                        if (cacheable(question)) answerCache[
+                            question.trim().lowercase()] =
+                            System.currentTimeMillis() to spoken
                     }
                     return spoken
                 }
@@ -118,21 +142,79 @@ object Brain {
                 .filter { now - (failedAt[it.id] ?: 0L) > 60_000L }
                 .ifEmpty { MODELS }
         }
-        for (model in ordered) {
-            val answer = tryModel(model, question, facts, context)
+        // v28 VELOCIDADE: os dois primeiros modelos correm em
+        // PARALELO e o primeiro que responder ganha (antes era um
+        // depois do outro — modelo lento segurava tudo). O terceiro
+        // só entra se os dois falharem.
+        val racers = ordered.take(2)
+        val winner = raceModels(racers, question, facts, context)
+        val rest = if (winner == null) ordered.drop(2) else emptyList()
+        for ((model, answer) in listOfNotNull(winner) +
+            rest.map { it to tryModel(it, question, facts, context) }) {
             if (answer.isNullOrBlank()) {
                 synchronized(lock) { failedAt[model.id] = System.currentTimeMillis() }
+                continue
             }
-            if (!answer.isNullOrBlank()) {
-                val spoken = shorten(answer, longAnswer)
-                if (spoken.isBlank()) continue
-                synchronized(lock) {
-                    lastModel = model.id
-                    history.add("user" to question)
-                    history.add("assistant" to spoken)
-                    while (history.size > 6) history.removeAt(0)
-                }
-                return spoken
+            val spoken = shorten(answer, longAnswer)
+            if (spoken.isBlank()) continue
+            synchronized(lock) {
+                lastModel = model.id
+                history.add("user" to question)
+                history.add("assistant" to spoken)
+                while (history.size > 6) history.removeAt(0)
+                if (cacheable(question)) answerCache[
+                    question.trim().lowercase()] =
+                    System.currentTimeMillis() to spoken
+            }
+            return spoken
+        }
+        return null
+    }
+
+    /** Corre modelos em paralelo; devolve o primeiro que responder. */
+    private fun raceModels(
+        models: List<ModelCfg>, question: String,
+        facts: List<String>, context: String
+    ): Pair<ModelCfg, String>? {
+        if (models.isEmpty()) return null
+        if (models.size == 1) {
+            val a = tryModel(models[0], question, facts, context)
+            return if (a.isNullOrBlank()) null else models[0] to a
+        }
+        // Corrida ESCALONADA: o segundo modelo só entra se o
+        // primeiro passar de 1,2s (medido 21/12: os dois ao mesmo
+        // tempo dobram a carga e o gateway gratuito responde 429).
+        val done = java.util.concurrent.LinkedBlockingQueue<Pair<ModelCfg, String?>>()
+        fun launch(model: ModelCfg) {
+            Thread {
+                done.put(model to tryModel(model, question, facts, context))
+            }.apply { isDaemon = true; start() }
+        }
+        launch(models[0])
+        var launched = 1
+        var remaining = 1
+        val deadline = System.currentTimeMillis() + 12_000L
+        val staggerAt = System.currentTimeMillis() + 1_200L
+        while (remaining > 0) {
+            val now = System.currentTimeMillis()
+            if (launched < models.size && now >= staggerAt) {
+                launch(models[launched++]); remaining++
+                continue
+            }
+            val waitUntil = if (launched < models.size) staggerAt else deadline
+            val wait = waitUntil - now
+            if (wait <= 0) {
+                if (launched < models.size) continue
+                break
+            }
+            val item = done.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS)
+                ?: continue
+            remaining--
+            if (!item.second.isNullOrBlank()) return item.first to item.second!!
+            synchronized(lock) { failedAt[item.first.id] = System.currentTimeMillis() }
+            // Primeiro falhou rápido: lança o próximo já, sem esperar.
+            if (launched < models.size) {
+                launch(models[launched++]); remaining++
             }
         }
         return null
@@ -177,7 +259,7 @@ object Brain {
                 .put("messages", messages)
                 // v16: teto maior para o raciocínio não comer a resposta;
                 // quem limita o tamanho falado é o shorten() acima.
-                .put("max_tokens", 320)
+                .put("max_tokens", 180)
             model.extra?.let { extra ->
                 val keys = extra.keys()
                 while (keys.hasNext()) {
@@ -188,8 +270,8 @@ object Brain {
 
             conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 5_000
-                readTimeout = 15_000
+                connectTimeout = 4_000
+                readTimeout = 10_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
@@ -217,8 +299,8 @@ object Brain {
             }?.takeIf { it.isNotBlank() }
         } catch (e: Exception) {
             null
-        } finally {
-            conn?.disconnect()
         }
+        // v28: sem disconnect() — keep-alive reaproveita a conexão
+        // TLS e a próxima pergunta sai mais rápido.
     }
 }

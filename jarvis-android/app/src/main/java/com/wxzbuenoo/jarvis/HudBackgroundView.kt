@@ -44,9 +44,9 @@ class HudBackgroundView(context: Context) : View(context) {
             return
         }
 
-        val top = if (armor) Color.parseColor("#200601") else Color.parseColor("#041426")
-        val mid = if (armor) Color.parseColor("#140301") else Color.parseColor("#020b18")
-        val bottom = if (armor) Color.parseColor("#0a0101") else Color.parseColor("#01040a")
+        val top = if (armor) Color.parseColor("#200601") else Color.parseColor("#0a3358")
+        val mid = if (armor) Color.parseColor("#140301") else Color.parseColor("#06203c")
+        val bottom = if (armor) Color.parseColor("#0a0101") else Color.parseColor("#03101f")
         paint.shader = LinearGradient(
             0f, 0f, 0f, h,
             intArrayOf(top, mid, bottom),
@@ -61,16 +61,16 @@ class HudBackgroundView(context: Context) : View(context) {
 
         // Brilho radial atrás do núcleo (topo da tela).
         paint.shader = RadialGradient(
-            w / 2f, h * 0.15f, w * 0.92f,
+            w / 2f, h * 0.50f, w * 1.05f,
             intArrayOf(
-                Color.argb(78, Color.red(glow), Color.green(glow), Color.blue(glow)),
-                Color.argb(26, Color.red(glow), Color.green(glow), Color.blue(glow)),
+                Color.argb(150, Color.red(glow), Color.green(glow), Color.blue(glow)),
+                Color.argb(64, Color.red(glow), Color.green(glow), Color.blue(glow)),
                 Color.argb(0, Color.red(glow), Color.green(glow), Color.blue(glow))
             ),
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawRect(0f, 0f, w, h * 0.66f, paint)
+        canvas.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
 
         // Segundo brilho discreto no rodapé, para profundidade.
@@ -91,13 +91,13 @@ class HudBackgroundView(context: Context) : View(context) {
         paint.color = glow
         for (i in 1..4) {
             paint.strokeWidth = 1.2f
-            paint.alpha = 16 - i * 3
-            canvas.drawCircle(w / 2f, h * 0.15f, w * (0.30f + i * 0.17f), paint)
+            paint.alpha = 34 - i * 6
+            canvas.drawCircle(w / 2f, h * 0.50f, w * (0.30f + i * 0.17f), paint)
         }
 
         // Grade HUD quase invisível.
         paint.strokeWidth = 1f
-        paint.alpha = 9
+        paint.alpha = 14
         val step = w / 9f
         var x = step
         while (x < w) {
@@ -121,7 +121,7 @@ class HudBackgroundView(context: Context) : View(context) {
         // Vinheta: escurece as bordas e foca no centro.
         paint.shader = RadialGradient(
             w / 2f, h * 0.42f, maxOf(w, h) * 0.78f,
-            intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(120, 0, 0, 0)),
+            intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(90, 0, 0, 0)),
             floatArrayOf(0.55f, 1f),
             Shader.TileMode.CLAMP
         )

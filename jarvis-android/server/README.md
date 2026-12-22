@@ -1,4 +1,4 @@
-# Servidor do agente JARVIS (super IA, v27)
+# Servidor do agente JARVIS (super IA, v28)
 
 O cérebro fora do celular: memória própria, conhecimento da Artefam e da
 rotina do Lucas, ferramentas (tarefas, anotações, orçamento Artefam por
@@ -75,6 +75,36 @@ ficar mais lento que a nuvem, não mais rápido. Comece leve.
 
 ### Atualizar no notebook (Windows)
 
-Baixe o zip novo, extraia por cima da pasta atual (mantém token e
-memória) e rode o arquivo **4-TESTAR-E-LIGAR-JARVIS.bat** — sem precisar
-digitar o token de novo.
+Até a v27: baixe o zip novo, extraia por cima da pasta atual (mantém
+token e memória) e rode o arquivo **4-TESTAR-E-LIGAR-JARVIS.bat** —
+sem precisar digitar o token de novo. Da v28 em diante o servidor se
+atualiza sozinho (abaixo); o arquivo 4 continua servindo pra religar
+na mão se algo travar.
+
+## v28 — voz neural no servidor + autoatualização
+
+- **Voz**: `POST /voz` (com token, corpo `{"text": "..."}`) devolve o
+  mp3 do Antônio (`pt-BR-AntonioNeural`, rate -10%, pitch -4Hz, iguais
+  ao app) gerado NO servidor via Edge Read Aloud v2, com cache em
+  memória e em `voz_cache/` ao lado do script (frase repetida é
+  instantânea). Resposta `audio/mpeg` com `X-Jarvis-Cache:
+  edge|cache-memoria|cache-disco`; falha do Edge vira erro JSON honesto
+  (502/504) pro celular cair pra reserva dele. Teto de 8s por frase e
+  600 caracteres. O celular só toca — se a rede do aparelho bloquear o
+  Edge, quem fala com a Microsoft é o notebook.
+- **Autoatualização**: na subida (após 20s) e a cada 6h, busca este
+  arquivo na URL fixa do repositório do Lucas
+  (`raw.githubusercontent.com/wxzbuenoo/ARTEFAM/main/jarvis-android/server/jarvis_server.py`),
+  exige `SERVER_VERSION` maior, tamanho plausível, compilar
+  (py_compile) e **subir em porta reserva respondendo `/health`** com
+  a versão nova (pré-voo, sem o token de verdade). Passou: backup em
+  `jarvis_server.py.bak`, troca só o `jarvis_server.py`, reinicia e um
+  vigia confere o `/health` por até 45s — se a versão nova não
+  responder, ele restaura o backup e religa a antiga sozinho
+  (rollback). Token, memória e cache nunca são tocados. Última
+  atualização/check ficam em `jarvis_update_state.json` e no
+  `GET /status` (com token; `/health` mostra `version`,
+  `server_version`, `voz` e `auto_update`).
+- **Desligar a autoatualização**: `JARVIS_NO_AUTO_UPDATE=1` no ambiente
+  ou arquivo vazio `sem-auto-update.txt` ao lado do script (apagar o
+  arquivo religa na próxima rodada, sem reiniciar).

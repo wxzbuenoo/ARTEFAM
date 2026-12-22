@@ -312,6 +312,26 @@ object Prefs {
     fun setUpdateAutoDownload(ctx: Context, value: Boolean) =
         prefs(ctx).edit().putBoolean("update_auto_download", value).apply()
 
+    // ---------- v28: autoevolução de verdade ----------
+    /** Instala a própria evolução sozinho (pedido do Lucas: se
+     *  tiver que instalar manualmente, não vale a pena). */
+    fun autoEvolution(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("auto_evolution", true)
+    fun setAutoEvolution(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("auto_evolution", value).apply()
+    fun lastAutoUpdateAt(ctx: Context): Long =
+        prefs(ctx).getLong("last_auto_update_at", 0L)
+    fun lastAutoUpdateCode(ctx: Context): Int =
+        prefs(ctx).getInt("last_auto_update_code", 0)
+    fun setLastAutoUpdate(ctx: Context, at: Long, code: Int) =
+        prefs(ctx).edit().putLong("last_auto_update_at", at)
+            .putInt("last_auto_update_code", code).apply()
+    /** Última versão anunciada por voz depois de atualizar sozinho. */
+    fun announcedVersionCode(ctx: Context): Int =
+        prefs(ctx).getInt("announced_version_code", 0)
+    fun setAnnouncedVersionCode(ctx: Context, code: Int) =
+        prefs(ctx).edit().putInt("announced_version_code", code).apply()
+
     /** Versão já baixada aguardando o toque (não baixa de novo à toa). */
     fun updateDownloadedCode(ctx: Context): Int =
         prefs(ctx).getInt("update_downloaded_code", 0)

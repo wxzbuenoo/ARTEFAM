@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Testes locais do servidor JARVIS v27 (sem rede, memória temporária).
+"""Testes locais do servidor JARVIS v28 (sem rede, memória temporária).
 
 Rodar: python3 -m unittest test_jarvis_server -v   (nesta pasta)
 """
 import importlib.util
 import json
+import os
 import tempfile
 import threading
 import time
@@ -200,7 +201,10 @@ class JarvisTest(unittest.TestCase):
             with urllib.request.urlopen(base + "/health",
                                         timeout=5) as resp:
                 health = json.loads(resp.read().decode())
-            self.assertEqual(health["version"], 27)
+            self.assertEqual(health["version"], 28)
+            self.assertEqual(health["voz"], "pt-BR-AntonioNeural")
+            self.assertEqual(health["server_version"], "28")
+            self.assertIn("auto_update", health)
             self.assertIn("agents_running", health)
             self.assertEqual(health["local_brain"], "desligado")
 
@@ -364,6 +368,195 @@ class JarvisTest(unittest.TestCase):
             server.server_close()
         # sem variáveis: desligado, comportamento atual (só nuvem)
         self.assertEqual(srv.local_brain_status(), "desligado")
+
+    # /voz: 401 sem token, mp3 com token, cache, erro honesto do Edge
+    def test_voz_endpoint(self):
+        old_token = srv.TOKEN
+        old_cache_dir = srv.VOICE_CACHE_DIR
+        srv.TOKEN = "token-de-teste"
+        srv.VOICE_CACHE_DIR = Path(self.tmp.name) / "voz_cache"
+        with srv._voice_mem_lock:
+            srv._voice_mem.clear()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        fake_mp3 = b"\xff\xfb" + b"\x00" * 2000
+        calls = []
+
+        def fake_edge(text):
+            calls.append(text)
+            return fake_mp3
+
+        def post_voz(body, token=True):
+            headers = {"Content-Type": "application/json"}
+            if token:
+                headers["Authorization"] = "Bearer " + srv.TOKEN
+            req = urllib.request.Request(
+                base + "/voz", data=json.dumps(body).encode(),
+                headers=headers)
+            return urllib.request.urlopen(req, timeout=5)
+
+        try:
+            with mock.patch.object(srv, "edge_tts", fake_edge):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    post_voz({"text": "Feito, senhor."}, token=False)
+                self.assertEqual(ctx.exception.code, 401)
+
+                with post_voz({"text": "Feito, senhor."}) as resp:
+                    self.assertEqual(resp.headers["Content-Type"],
+                                     "audio/mpeg")
+                    self.assertEqual(resp.headers["X-Jarvis-Cache"], "edge")
+                    self.assertEqual(resp.read(), fake_mp3)
+                # mesma frase sem pontuação final: cache, Edge não repete
+                with post_voz({"text": "Feito, senhor"}) as resp:
+                    self.assertEqual(resp.headers["X-Jarvis-Cache"],
+                                     "cache-memoria")
+                    self.assertEqual(resp.read(), fake_mp3)
+                self.assertEqual(calls, ["Feito, senhor."])
+
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    post_voz({"text": "   "})
+                self.assertEqual(ctx.exception.code, 400)
+
+            def broken_edge(text):
+                raise srv.VoiceFailure("Edge respondeu HTTP/1.1 403")
+
+            with mock.patch.object(srv, "edge_tts", broken_edge):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    post_voz({"text": "Frase nova, senhor."})
+                self.assertEqual(ctx.exception.code, 502)
+                body = json.loads(ctx.exception.read().decode())
+                self.assertIn("403", body["detail"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            srv.TOKEN = old_token
+            srv.VOICE_CACHE_DIR = old_cache_dir
+            with srv._voice_mem_lock:
+                srv._voice_mem.clear()
+
+    # autoatualização: recusa igual/menor/quebrado, troca com backup
+    def test_auto_update_validation_and_apply(self):
+        real = (Path(__file__).parent / "jarvis_server.py").read_text(
+            encoding="utf-8")
+
+        def candidate(version, extra=""):
+            return real.replace('SERVER_VERSION = "28"',
+                                f'SERVER_VERSION = "{version}"') + extra
+
+        # igual e menor: não troca
+        for version in ("28", "27"):
+            new_v, refusal = srv.validate_candidate(candidate(version))
+            self.assertIsNone(new_v)
+            self.assertIn("já está", refusal)
+        # quebrado: não compila
+        new_v, refusal = srv.validate_candidate(
+            candidate("29", "\ndef quebrado(:\n"))
+        self.assertIsNone(new_v)
+        self.assertIn("não compila", refusal)
+        # sem SERVER_VERSION / tamanho implausível
+        self.assertIsNone(srv.validate_candidate("x" * 20000)[0])
+        self.assertIsNone(srv.validate_candidate(candidate("29")[:500])[0])
+        # válido
+        self.assertEqual(srv.validate_candidate(candidate("29")),
+                         (29, None))
+
+        tmp = Path(self.tmp.name)
+        server_file = tmp / "jarvis_server.py"
+        server_file.write_text(candidate("28"), encoding="utf-8")
+        token_file = tmp / "token.txt"
+        token_file.write_text("segredo-dele", encoding="utf-8")
+        memory_file = tmp / "jarvis_memory.json"
+        memory_file.write_text('{"facts": ["x"]}', encoding="utf-8")
+        patched = {"SERVER_FILE": server_file,
+                   "UPDATE_STATE_FILE": tmp / "jarvis_update_state.json",
+                   "UPDATE_BACKUP_FILE": tmp / "jarvis_server.py.bak",
+                   "UPDATE_OFF_FILE": tmp / "sem-auto-update.txt"}
+        old = {k: getattr(srv, k) for k in patched}
+        for k, v in patched.items():
+            setattr(srv, k, v)
+        restarts = []
+        try:
+            # desligado pelo ambiente: nem baixa
+            with mock.patch.dict(os.environ,
+                                 {"JARVIS_NO_AUTO_UPDATE": "1"}):
+                result = srv.check_and_update(
+                    fetch_fn=lambda: self.fail("não devia baixar"))
+            self.assertEqual(result["reason"], "desligada")
+            # desligado pelo arquivo interruptor
+            (tmp / "sem-auto-update.txt").write_text("off")
+            result = srv.check_and_update(
+                fetch_fn=lambda: self.fail("não devia baixar"))
+            self.assertEqual(result["reason"], "desligada")
+            (tmp / "sem-auto-update.txt").unlink()
+
+            # versão igual vinda do "GitHub": arquivo intacto
+            result = srv.check_and_update(
+                fetch_fn=lambda: candidate("28"),
+                preflight_fn=lambda s, v: (True, ""),
+                restart_fn=restarts.append)
+            self.assertFalse(result["updated"])
+            self.assertIn('SERVER_VERSION = "28"',
+                          server_file.read_text(encoding="utf-8"))
+            self.assertEqual(restarts, [])
+
+            # pré-voo reprova: arquivo intacto
+            result = srv.check_and_update(
+                fetch_fn=lambda: candidate("29"),
+                preflight_fn=lambda s, v: (False, "caiu ao subir"),
+                restart_fn=restarts.append)
+            self.assertFalse(result["updated"])
+            self.assertIn('SERVER_VERSION = "28"',
+                          server_file.read_text(encoding="utf-8"))
+
+            # válido: troca, backup da antiga, estado, token/memória sãos
+            result = srv.check_and_update(
+                fetch_fn=lambda: candidate("29"),
+                preflight_fn=lambda s, v: (True, ""),
+                restart_fn=restarts.append)
+            self.assertTrue(result["updated"])
+            self.assertEqual(restarts, [29])
+            self.assertIn('SERVER_VERSION = "29"',
+                          server_file.read_text(encoding="utf-8"))
+            self.assertIn('SERVER_VERSION = "28"',
+                          (tmp / "jarvis_server.py.bak").read_text(
+                              encoding="utf-8"))
+            state = json.loads((tmp / "jarvis_update_state.json")
+                               .read_text(encoding="utf-8"))
+            self.assertEqual(state["last_update"]["from"], "28")
+            self.assertEqual(state["last_update"]["to"], "29")
+            self.assertEqual(token_file.read_text(encoding="utf-8"),
+                             "segredo-dele")
+            self.assertEqual(memory_file.read_text(encoding="utf-8"),
+                             '{"facts": ["x"]}')
+        finally:
+            for k, v in old.items():
+                setattr(srv, k, v)
+
+    # /status autenticado com versão e autoatualização
+    def test_status_endpoint(self):
+        old_token = srv.TOKEN
+        srv.TOKEN = "token-de-teste"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(base + "/status", timeout=5)
+            self.assertEqual(ctx.exception.code, 401)
+            req = urllib.request.Request(
+                base + "/status",
+                headers={"Authorization": "Bearer " + srv.TOKEN})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                status = json.loads(resp.read().decode())
+            self.assertEqual(status["server_version"], "28")
+            self.assertEqual(status["version"], 28)
+            self.assertIn("enabled", status["auto_update"])
+            self.assertIn("last_update", status["auto_update"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            srv.TOKEN = old_token
 
 
 if __name__ == "__main__":

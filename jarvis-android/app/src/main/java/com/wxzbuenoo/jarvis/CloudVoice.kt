@@ -188,68 +188,85 @@ object CloudVoice {
             return Fetched(it, lastSource)
         }
 
-        // v16 CORRIDA: antes o Edge falhava devagar (até 5s por frase)
-        // e só depois o Google era tentado; a fala caía para o robô do
-        // aparelho. Agora Edge e Google buscam AO MESMO TEMPO: se o
-        // Edge neural responder em até 2,5s ele vence (voz masculina
-        // do filme); senão o Google natural, que já chegou, fala.
+        // v28 VOZ NEURAL DE VERDADE + VELOCIDADE: a voz robótica
+        // continuou no aparelho dele mesmo depois da v22/v26. A
+        // rota nova corre em PARALELO: (1) servidor do notebook
+        // gera o Antônio lá (POST /voz) e o celular só toca — se o
+        // serviço de voz bloqueia o celular/VPN, o notebook passa;
+        // (2) Edge direto do celular. O primeiro Antônio que
+        // chegar fala. Google só entra se os dois falharem, com
+        // espera total curta (~3,5s) em vez dos 6s+retry da v26,
+        // que deixavam a resposta lenta E ainda caíam no robô.
         val edgeCache = if (option.edgeVoice != null)
             cacheFile(ctx, "edge", option.id, clean) else null
         val edgeAllowed = option.edgeVoice != null &&
             System.currentTimeMillis() >= edgeBlockedUntil
-        val edgeResult = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
-        val googleResult = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
-        val edgeThread = if (edgeAllowed) Thread {
-            // v26: uma segunda tentativa com token novo antes de
-            // desistir do neural (falha passageira não vira robô).
-            var bytes = try { edgeTts(option.edgeVoice!!, clean) }
-                catch (e: Exception) { lastError = "Edge: ${e.javaClass.simpleName}"; null }
-            if (bytes == null) {
-                bytes = try { edgeTts(option.edgeVoice!!, clean) }
-                    catch (e: Exception) { lastError = "Edge: ${e.javaClass.simpleName}"; null }
-            }
-            edgeResult.set(bytes)
-        }.apply { isDaemon = true; start() } else null
-        val googleThread = Thread {
-            googleResult.set(try { googleTts(clean) }
-                catch (_: Exception) { null })
-        }.apply { isDaemon = true; start() }
-
-        // Espera curta pelo Edge neural; Google corre em paralelo.
-        edgeThread?.join(6_000L) // v26: neural tem prioridade de verdade
-        val edgeBytes = edgeResult.get()
-        if (edgeBytes != null && edgeBytes.size > 1000 && edgeCache != null) {
-            edgeFailures = 0
-            lastError = ""
-            lastSource = "Antônio neural (nuvem)"
-            return writeCache(edgeCache, edgeBytes)?.let { Fetched(it, lastSource) }
+        val serverCache = cacheFile(ctx, "server", option.id, clean)
+        readCache(serverCache)?.let {
+            lastSource = "Antônio neural (servidor, cache)"
+            return Fetched(it, lastSource)
         }
-        if (countFailure && edgeAllowed && edgeThread?.isAlive == false) {
-            edgeFailures++
-            if (edgeFailures >= EDGE_FAIL_LIMIT) {
-                edgeBlockedUntil = System.currentTimeMillis() + EDGE_BLOCK_MS
+        val done = java.util.concurrent.LinkedBlockingQueue<Pair<String, ByteArray?>>()
+        var racers = 0
+        if (option.edgeVoice != null && AgentServer.configured(ctx)) {
+            racers++
+            Thread {
+                val bytes = try { AgentServer.fetchVoice(ctx, clean) }
+                    catch (_: Exception) { null }
+                done.put("server" to bytes)
+            }.apply { isDaemon = true; start() }
+        }
+        if (edgeAllowed) {
+            racers++
+            Thread {
+                val bytes = try { edgeTts(option.edgeVoice!!, clean) }
+                    catch (e: Exception) {
+                        lastError = "Edge: ${e.javaClass.simpleName}"; null
+                    }
+                done.put("edge" to bytes)
+            }.apply { isDaemon = true; start() }
+        }
+        var remaining = racers
+        val deadline = System.currentTimeMillis() + 3_500L
+        while (remaining > 0) {
+            val wait = deadline - System.currentTimeMillis()
+            if (wait <= 0) break
+            val item = done.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS)
+                ?: break
+            remaining--
+            val bytes = item.second
+            if (bytes != null && bytes.size > 1000) {
                 edgeFailures = 0
+                lastError = ""
+                return if (item.first == "server") {
+                    lastSource = "Antônio neural (servidor)"
+                    writeCache(serverCache, bytes)?.let { Fetched(it, lastSource) }
+                        ?: Fetched(writeCache(edgeCache!!, bytes)!!, lastSource)
+                } else {
+                    lastSource = "Antônio neural (nuvem)"
+                    writeCache(edgeCache!!, bytes)?.let { Fetched(it, lastSource) }
+                }
+            }
+            if (item.first == "edge" && countFailure) {
+                edgeFailures++
+                if (edgeFailures >= EDGE_FAIL_LIMIT) {
+                    edgeBlockedUntil = System.currentTimeMillis() + EDGE_BLOCK_MS
+                    edgeFailures = 0
+                }
             }
         }
-        // Neural falhou: aí sim o cache do Google pode falar.
+        if (racers > 0 && lastError.isBlank()) {
+            lastError = "voz neural não respondeu em 3,5s (servidor/Edge)"
+        }
+        // Neural não veio: cache do Google, depois Google na rede.
         readCache(googleCache)?.let {
             lastSource = "Google natural (cache)"
             return Fetched(it, lastSource)
         }
-        googleThread.join(6_000L)
-        val googleBytes = googleResult.get()
+        val googleBytes = try { googleTts(clean) } catch (_: Exception) { null }
         if (googleBytes != null && googleBytes.size > 1000) {
             lastSource = "Google natural (nuvem)"
             return writeCache(googleCache, googleBytes)?.let { Fetched(it, lastSource) }
-        }
-        // Última chance: Edge atrasado ainda pode chegar.
-        edgeThread?.join(3_000L)
-        val lateEdge = edgeResult.get()
-        if (lateEdge != null && lateEdge.size > 1000 && edgeCache != null) {
-            edgeFailures = 0
-            lastError = ""
-            lastSource = "Antônio neural (nuvem)"
-            return writeCache(edgeCache, lateEdge)?.let { Fetched(it, lastSource) }
         }
         return null
     }

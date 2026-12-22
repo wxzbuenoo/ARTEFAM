@@ -59,6 +59,18 @@ SEGURANÇA, SEM ENROLAÇÃO
 - A memória do JARVIS fica em jarvis_memory.json na mesma pasta,
   só neste notebook.
 
+ATUALIZACAO AUTOMATICA (v28 em diante)
+--------------------------------------
+Depois desta versao, o servidor se atualiza SOZINHO: na subida e
+a cada 6 horas ele busca a versao nova no repositorio do Lucas,
+testa antes de trocar e, se a versao nova nao subir, volta pra
+anterior sozinho. Nao precisa rodar o arquivo 4 a cada versao -
+ele continua servindo pra religar na mao se algo travar.
+Token e memoria nunca sao mexidos pela atualizacao.
+Pra DESLIGAR a atualizacao automatica: crie um arquivo vazio
+chamado sem-auto-update.txt na pasta %USERPROFILE%\JARVIS-Servidor
+(apague o arquivo pra religar).
+
 ARQUIVOS
 --------
 1-INSTALAR-JARVIS.bat ............ instala e liga tudo

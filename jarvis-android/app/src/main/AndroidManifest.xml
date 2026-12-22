@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="27"
-    android:versionName="27.0">
+    android:versionCode="28"
+    android:versionName="28.0">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- v12: diagnóstico de segurança precisa enxergar os apps instalados -->
@@ -15,6 +15,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- v6: baixar a atualização e abrir o instalador (Lucas confirma) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- v28: autoevolução — atualizar a si mesmo sem confirmação
+         (Android 12+, com a autorização única do Lucas) -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- v10: controle do celular (só com permissão/confirmação dele) -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -91,6 +94,11 @@
                 <action android:name="android.telecom.CallScreeningService" />
             </intent-filter>
         </service>
+
+        <!-- v28: resultado da instalação silenciosa -->
+        <receiver
+            android:name=".InstallResultReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".BootReceiver"

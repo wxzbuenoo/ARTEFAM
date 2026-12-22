@@ -20,19 +20,29 @@ import java.net.URL
  */
 object AgentServer {
 
+    /** v28 velocidade: memória curta do servidor pra não esperar
+     *  falha em série — falhou agora há pouco, nuvem vai direto. */
+    @Volatile var lastOkAt: Long = 0L
+    @Volatile var lastFailAt: Long = 0L
+    @Volatile var lastMs: Long = 0L
+
+    fun recentlyFailed(): Boolean =
+        lastFailAt > lastOkAt && System.currentTimeMillis() - lastFailAt < 60_000L
+
     fun configured(ctx: Context): Boolean =
         Prefs.serverUrl(ctx).isNotBlank() && Prefs.serverToken(ctx).isNotBlank()
 
     /** Pergunta ao servidor do agente. Bloqueante: fora da thread principal. */
     fun ask(ctx: Context, text: String, context: String): String? {
         if (!configured(ctx)) return null
+        val startedAt = System.currentTimeMillis()
         var conn: HttpURLConnection? = null
-        return try {
+        val result = try {
             val base = Prefs.serverUrl(ctx).trimEnd('/')
             conn = (URL("$base/ask").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 4_000
-                readTimeout = 25_000
+                connectTimeout = 2_500
+                readTimeout = 12_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Authorization", "Bearer " + Prefs.serverToken(ctx))
@@ -43,13 +53,47 @@ object AgentServer {
                 .put("source", "jarvis-android")
                 .toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode !in 200..299) return null
-            val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-            JSONObject(resp).optString("reply").trim().takeIf { it.isNotBlank() }
+            if (conn.responseCode !in 200..299) null
+            else {
+                val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                JSONObject(resp).optString("reply").trim().takeIf { it.isNotBlank() }
+            }
         } catch (_: Exception) {
             null
-        } finally {
-            conn?.disconnect()
+        }
+        // v28: sem disconnect() — conexão reaproveitada (keep-alive)
+        // deixa a próxima pergunta mais rápida.
+        lastMs = System.currentTimeMillis() - startedAt
+        if (result != null) lastOkAt = System.currentTimeMillis()
+        else lastFailAt = System.currentTimeMillis()
+        return result
+    }
+
+    /**
+     * v28 VOZ PELO SERVIDOR: o notebook gera o áudio Antônio
+     * (POST /voz) e o celular só toca — se o serviço de voz estiver
+     * bloqueando o celular/VPN, a voz neural chega mesmo assim.
+     * Devolve os bytes do mp3 ou null. Bloqueante.
+     */
+    fun fetchVoice(ctx: Context, text: String): ByteArray? {
+        if (!configured(ctx) || recentlyFailed()) return null
+        return try {
+            val base = Prefs.serverUrl(ctx).trimEnd('/')
+            val conn = (URL("$base/voz").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 2_000
+                readTimeout = 6_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Authorization", "Bearer " + Prefs.serverToken(ctx))
+            }
+            val body = JSONObject().put("text", text).toString()
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) null
+            else conn.inputStream.use { it.readBytes() }
+                .takeIf { it.size > 1000 }
+        } catch (_: Exception) {
+            null
         }
     }
 

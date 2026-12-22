@@ -1287,18 +1287,24 @@ class MainActivity : Activity() {
         // nada em volta — sem botões, selos, linhas ou textos. Tudo
         // por voz; toque no reator fala, toque longo conecta o
         // servidor (gestos escondidos, nada visível além do reator).
+        // v28: o fundo bonito VOLTA (na v27 ele ficou escondido e a
+        // tela virou preto chapado — o Lucas reclamou, com razão).
+        // Frente continua só o reator: fundo é luz, não é texto/botão.
         hudBackground = HudBackgroundView(this).apply {
             armor = Prefs.armor(this@MainActivity)
             eco = Prefs.eco(this@MainActivity)
-            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
         }
         (core.parent as? android.view.ViewGroup)?.removeView(core)
         val metrics = resources.displayMetrics
-        val coreSize = (minOf(metrics.widthPixels, metrics.heightPixels) * 0.88f).toInt()
+        val coreSize = (minOf(metrics.widthPixels, metrics.heightPixels) * 0.94f).toInt()
         core.layoutParams = FrameLayout.LayoutParams(coreSize, coreSize)
             .apply { gravity = Gravity.CENTER }
         val frame = FrameLayout(this).apply {
-            setBackgroundColor(bgColor())
+            addView(hudBackground)
             addView(core)
         }
         setContentView(frame)
@@ -1333,6 +1339,17 @@ class MainActivity : Activity() {
             "notify" -> main.postDelayed(
                 { PhoneControl.openNotificationAccess(this) }, 350
             )
+            // v28: autorização única pra autoevolução instalar sozinho
+            "install" -> main.postDelayed({
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (_: Exception) { }
+            }, 350)
         }
     }
 
@@ -1423,6 +1440,13 @@ class MainActivity : Activity() {
         core.mode = if (JarvisService.running) JarvisState.mode else "DESLIGADO"
         core.armor = Prefs.armor(this)
         core.eco = Prefs.eco(this)
+        if (::hudBackground.isInitialized &&
+            (hudBackground.armor != core.armor || hudBackground.eco != core.eco)
+        ) {
+            hudBackground.armor = core.armor
+            hudBackground.eco = core.eco
+            hudBackground.invalidate()
+        }
     }
 
     private fun hasCallScreeningRole(): Boolean = try {

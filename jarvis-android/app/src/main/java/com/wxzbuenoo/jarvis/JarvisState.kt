@@ -46,6 +46,12 @@ object JarvisState {
     /** v27: desde quando a escuta está de pé e quantas vezes religou. */
     @Volatile var listenSince: Long = 0L
     @Volatile var listenRelights: Int = 0
+    /** v28: tempo da última resposta (fim da fala dele -> JARVIS
+     *  começando a falar), pra revisão completa mostrar a melhora. */
+    @Volatile var lastReplyMs: Long = 0L
+    @Volatile var lastCommandAt: Long = 0L
+    /** v28: última captação de verdade (texto ouvido) e quando. */
+    @Volatile var lastCaptureAt: Long = 0L
 
     // ---------- Voz JARVIS natural, sempre ativa (v10) ----------
     /** Nome da voz do TTS escolhida e em uso agora. */
